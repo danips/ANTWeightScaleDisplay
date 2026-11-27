@@ -21,6 +21,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -36,6 +37,8 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -354,6 +357,63 @@ public class AndroidBoundarySmokeTest {
             assertEquals(activity.getString(option.metric.getLabelRes()), option.toString());
         }
         assertEquals(selectedMetric, ((EditGoalFragment.MetricOption) spinner.getSelectedItem()).metric);
+    }
+
+    @Test
+    public void cancellingRecreatedProfileEditorDiscardsItsDraft() throws Exception {
+        AppRepository repository = AppRepository.get(ApplicationProvider.getApplicationContext());
+        assertTrue(repository.reloadState().isSuccess());
+        User original = user("cancel-recreated-profile");
+        awaitMutation(callback -> repository.upsertUser(original, callback));
+
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> activity.openEditUserFragment(original));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> ((EditText) activity.findViewById(R.id.et_name))
+                    .setText("Unsaved profile edit"));
+            scenario.recreate();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                EditText name = activity.findViewById(R.id.et_name);
+                assertEquals("Unsaved profile edit", name.getText().toString());
+                activity.getOnBackPressedDispatcher().onBackPressed();
+            });
+        }
+        assertTrue(repository.reloadState().isSuccess());
+        assertEquals(original.name, repository.findUser(original.uuid).name);
+    }
+
+    @Test
+    public void backupRestoreKeepsImperialHeightAndMeasurementHistory() throws Exception {
+        AppRepository repository = AppRepository.get(ApplicationProvider.getApplicationContext());
+        assertTrue(repository.reloadState().isSuccess());
+        User owner = user("imperial-backup-owner");
+        owner.setHeightInFeetAndInches(5, 11);
+        awaitMutation(callback -> repository.upsertUser(owner, callback));
+        Weight weight = new Weight();
+        weight.uuid = owner.uuid;
+        weight.date = System.currentTimeMillis();
+        weight.weight = 72;
+        weight.height = owner.heightCentimeters();
+        awaitMutation(callback -> repository.upsertWeight(weight, null, callback));
+        Goal savedGoal = goal(owner.uuid);
+        awaitMutation(callback -> repository.upsertGoal(savedGoal, null, callback));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        assertTrue(repository.createBackupSynchronously(backup).isSuccess());
+
+        User original = repository.findUser(owner.uuid);
+        User draft = original.copy();
+        draft.setHeightCentimeters(160);
+        awaitMutation(callback -> repository.upsertUser(draft, original, callback));
+        assertEquals(160, repository.findUser(owner.uuid).heightCentimeters());
+        assertTrue(repository.restoreBackupSynchronously(
+                new ByteArrayInputStream(backup.toByteArray())).isSuccess());
+        User restored = repository.findUser(owner.uuid);
+        assertFalse(restored.usesCentimeters());
+        assertEquals(5, restored.heightFeet());
+        assertEquals(11, restored.heightInches());
+        assertEquals(72, repository.findWeight(owner.uuid, weight.date).weight, 0);
+        assertNotNull(repository.findGoal(owner.uuid, savedGoal.start_date, savedGoal.type));
     }
 
     @Test
