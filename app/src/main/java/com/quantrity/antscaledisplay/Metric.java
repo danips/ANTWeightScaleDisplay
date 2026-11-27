@@ -148,6 +148,15 @@ public enum Metric {
         return null;
     }
 
+    static Metric fromGraphPreference(Object value) {
+        if (value instanceof Integer) {
+            Metric metric = fromGraphId((Integer) value);
+            return metric == null ? WEIGHT : metric;
+        }
+        for (Metric metric : GOAL_METRICS) if (metric.name().equals(value)) return metric;
+        return WEIGHT;
+    }
+
     public static List<Metric> goalMetrics() { return GOAL_METRICS; }
     public static List<Metric> exportMetrics() { return EXPORT_METRICS; }
     public static List<Metric> emailMetrics() { return EMAIL_METRICS; }

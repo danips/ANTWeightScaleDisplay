@@ -526,6 +526,23 @@ public class AppRepositoryTest {
     }
 
     @Test
+    public void indexedTrendUsesTheRequestedProfileAndSkipsEveryMatchingTimestamp() throws Exception {
+        Weight newest = weight(30, 76);
+        Weight sameTimestamp = weight(30, 77);
+        Weight older = weight(20, 75);
+        Weight otherProfile = weightFor("other", 50, 80);
+        assertTrue(repository.saveWeightsSynchronously(
+                Arrays.asList(older, otherProfile, newest, sameTimestamp)).isSuccess());
+        assertTrue(repository.reloadState().isSuccess());
+
+        assertEquals(76, repository.latestWeight("user", null).weight, 0);
+        assertEquals(75, repository.latestWeight("user", 30L).weight, 0);
+        assertEquals(76, repository.latestWeight("user", 100L).weight, 0);
+        assertNull(repository.latestWeight("other", 50L));
+        assertNull(repository.latestWeight("missing", null));
+    }
+
+    @Test
     public void garminImportMergesWithMeasurementsCommittedDuringDownload() throws Exception {
         writeFixture("users", "users.json");
         assertTrue(repository.reloadState().isSuccess());

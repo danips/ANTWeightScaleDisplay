@@ -218,9 +218,23 @@ final class AppRepository {
 
     Weight lastSelectedUserWeight() {
         synchronized (stateLock) {
-            List<Weight> selected = weightsByUser.get(selectedUserUuid);
-            return selected == null || selected.isEmpty() ? null : selected.get(0).copy();
+            return latestWeightLocked(selectedUserUuid, null);
         }
+    }
+
+    Weight latestWeight(String userUuid, Long excludedDate) {
+        synchronized (stateLock) {
+            return latestWeightLocked(userUuid, excludedDate);
+        }
+    }
+
+    private Weight latestWeightLocked(String userUuid, Long excludedDate) {
+        List<Weight> rows = weightsByUser.get(userUuid);
+        if (rows == null) return null;
+        for (Weight weight : rows) {
+            if (excludedDate == null || weight.date != excludedDate) return weight.copy();
+        }
+        return null;
     }
 
     void upsertUser(User user, MutationCallback callback) {

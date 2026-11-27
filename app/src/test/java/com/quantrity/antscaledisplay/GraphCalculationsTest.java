@@ -33,6 +33,21 @@ public class GraphCalculationsTest {
         assertEquals(7, GraphPeriod.WEEK.windowDays(0, 100), 0);
     }
 
+    @Test public void graphPreferencesRestoreStableNamesAndRecognizableLegacyIds() {
+        for (Metric metric : Metric.goalMetrics()) {
+            assertEquals(metric, Metric.fromGraphPreference(metric.name()));
+            assertEquals(metric, Metric.fromGraphPreference(metric.getGraphId()));
+        }
+        for (GraphPeriod period : GraphPeriod.values()) {
+            assertEquals(period, GraphPeriod.fromPreference(period.name()));
+            assertEquals(period, GraphPeriod.fromPreference(period.menuId));
+        }
+        assertEquals(Metric.WEIGHT, Metric.fromGraphPreference(Metric.UNDEFINED.name()));
+        assertEquals(Metric.WEIGHT, Metric.fromGraphPreference(null));
+        assertEquals(GraphPeriod.MONTH, GraphPeriod.fromPreference(-1));
+        assertEquals(GraphPeriod.MONTH, GraphPeriod.fromPreference("unknown"));
+    }
+
     @Test public void rawPointsSkipMissingMetricsAndConvertFatMass() {
         User user = user(User.MassUnit.LB, true);
         List<GraphPoint> points = GraphSeriesBuilder.rawPoints(Arrays.asList(

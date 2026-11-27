@@ -99,10 +99,6 @@ public final class AppStateViewModel extends AndroidViewModel {
         return repository.usersSnapshot();
     }
 
-    ArrayList<Weight> weights() {
-        return repository.weightsSnapshot();
-    }
-
     ArrayList<Goal> goals() {
         return repository.goalsSnapshot();
     }
@@ -121,6 +117,10 @@ public final class AppStateViewModel extends AndroidViewModel {
 
     Weight lastSelectedWeight() {
         return repository.lastSelectedUserWeight();
+    }
+
+    Weight latestWeight(String userUuid, Long excludedDate) {
+        return repository.latestWeight(userUuid, excludedDate);
     }
 
     User findUser(String uuid) {

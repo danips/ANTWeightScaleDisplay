@@ -29,6 +29,12 @@ enum GraphPeriod {
         return MONTH;
     }
 
+    static GraphPeriod fromPreference(Object value) {
+        if (value instanceof Integer) return fromMenuId((Integer) value);
+        for (GraphPeriod period : values()) if (period.name().equals(value)) return period;
+        return MONTH;
+    }
+
     static boolean isPeriodMenuId(int menuId) {
         for (GraphPeriod period : values()) if (period.menuId == menuId) return true;
         return false;

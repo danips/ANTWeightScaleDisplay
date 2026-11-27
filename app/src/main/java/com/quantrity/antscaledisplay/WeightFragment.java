@@ -26,7 +26,6 @@ import com.quantrity.antscaledisplay.databinding.FragmentWeightBinding;
 import com.quantrity.antscaledisplay.databinding.ItemMetricCardBinding;
 import com.quantrity.antscaledisplay.databinding.ItemSegmentBinding;
 
-import java.util.ArrayList;
 import java.util.Locale;
 
 public class WeightFragment extends Fragment implements MenuProvider, AntWeightListener {
@@ -125,15 +124,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
                 displayWeight = rw.weight;
                 displayUser = rw.user;
             } else if (displayUser != null) {
-                ArrayList<Weight> history = state.weights();
-                if (history != null && !history.isEmpty()) {
-                    for (Weight w : history) {
-                        if (w.uuid.equals(displayUser.uuid)) {
-                            displayWeight = w;
-                            break;
-                        }
-                    }
-                }
+                displayWeight = state.latestWeight(displayUser.uuid, null);
             }
 
             if (displayWeight == null) {
@@ -144,17 +135,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
                 return;
             }
 
-            // Trend
-            ArrayList<Weight> history = state.weights();
-            Weight lastWeight = null;
-            if (history != null) {
-                for (Weight w : history) {
-                    if (w.uuid.equals(displayUser.uuid) && (w.date != displayWeight.date)) {
-                        if (lastWeight == null || lastWeight.date < w.date) lastWeight = w;
-                    }
-                }
-            }
-
+            Weight lastWeight = state.latestWeight(displayUser.uuid, displayWeight.date);
             int age = displayUser.ageAt(displayWeight.date);
             MeasurementPresentationFactory.MetricDisplay weightDisplay =
                     presentationFactory.metric(Metric.WEIGHT, displayUser, displayWeight,

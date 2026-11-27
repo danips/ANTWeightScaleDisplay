@@ -50,10 +50,13 @@ import com.quantrity.antscaledisplay.databinding.CustomMarkerViewBinding;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class GraphsFragment extends Fragment implements OnChartGestureListener, MenuProvider {
     private final static String TAG = "GraphsFragment";
+    private static final String GRAPH_METRIC = "selected_graph_measurement";
+    private static final String GRAPH_PERIOD = "selected_graph_period";
 
     private LinearLayout graphLayout;
     private FragmentGraphsBinding binding;
@@ -61,8 +64,8 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
     private User the_user;
     private ArrayList<Weight> weights;
     private AppStateViewModel state;
-    private int graph_measurement_displayed;
-    private int graph_period_displayed;
+    private Metric selectedMetric = Metric.WEIGHT;
+    private GraphPeriod selectedPeriod = GraphPeriod.MONTH;
     private MenuItem measurement_selection;
     private SubMenu measurement_items;
     private MenuItem period_selection;
@@ -91,7 +94,7 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
         super.onConfigurationChanged(newConfig);
         if (graphLayout != null) {
             Log.v(TAG, "onConfigurationChanged loadGraph ");
-            loadGraph(graph_measurement_displayed, graph_period_displayed);
+            loadGraph();
         }
     }
 
@@ -106,11 +109,8 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
             weights = state.selectedWeights();
             the_user = state.selectedUser();
 
-            // Replaced deprecated PreferenceManager.getDefaultSharedPreferences
-            SharedPreferences settings = getActivity().getSharedPreferences(getActivity().getPackageName() + "_preferences", Context.MODE_PRIVATE);
-            graph_measurement_displayed = settings.getInt("selected_graph_measurement", R.id.graph_weight);
-            graph_period_displayed = settings.getInt("selected_graph_period", R.id.graph_time_month);
-            loadGraph(graph_measurement_displayed, graph_period_displayed);
+            readGraphSelection();
+            loadGraph();
         }
 
         //Declare it has items for the actionbar
@@ -162,7 +162,7 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
                 weights = state.selectedWeights();
                 the_user = user;
                 updateActionBar();
-                loadGraph(graph_measurement_displayed, graph_period_displayed);
+                loadGraph();
             }
         }
         @Override
@@ -181,7 +181,7 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
         period_items = period_selection.getSubMenu();
 
         measurement_selection = menu.findItem(R.id.action_graph_param);
-        setIcon(graph_measurement_displayed);
+        updateMetricIcon();
         measurement_items = measurement_selection.getSubMenu();
         if (measurement_items != null) {
             for (int i = 0; i < measurement_items.size(); i++) {
@@ -192,9 +192,27 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
         updateActionBar();
     }
 
-    private void setIcon(int itemid) {
-        Metric metric = Metric.fromGraphId(itemid);
-        measurement_selection.setIcon(metric == null ? Metric.WEIGHT.getIconRes() : metric.getIconRes());
+    private SharedPreferences graphPreferences() {
+        Context context = requireContext();
+        return context.getSharedPreferences(context.getPackageName() + "_preferences",
+                Context.MODE_PRIVATE);
+    }
+
+    private void readGraphSelection() {
+        SharedPreferences settings = graphPreferences();
+        Map<String, ?> saved = settings.getAll();
+        Object metric = saved.get(GRAPH_METRIC);
+        Object period = saved.get(GRAPH_PERIOD);
+        selectedMetric = Metric.fromGraphPreference(metric);
+        selectedPeriod = GraphPeriod.fromPreference(period);
+        if (metric instanceof Integer || period instanceof Integer) {
+            settings.edit().putString(GRAPH_METRIC, selectedMetric.name())
+                    .putString(GRAPH_PERIOD, selectedPeriod.name()).apply();
+        }
+    }
+
+    private void updateMetricIcon() {
+        measurement_selection.setIcon(selectedMetric.getIconRes());
         turnWhite(measurement_selection.getIcon());
     }
 
@@ -209,39 +227,33 @@ public class GraphsFragment extends Fragment implements OnChartGestureListener, 
 
     @Override
     public boolean onMenuItemSelected(@NonNull MenuItem menuItem) {
-        // Handle presses on the action bar items
-        int itemId = menuItem.getItemId();
         if (getActivity() == null) return false;
-
+        int itemId = menuItem.getItemId();
         if (GraphPeriod.isPeriodMenuId(itemId)) {
-            if (graph_period_displayed != menuItem.getItemId()) {
-                SharedPreferences settings1 = getActivity().getSharedPreferences(getActivity().getPackageName() + "_preferences", Context.MODE_PRIVATE);
-                SharedPreferences.Editor editor1 = settings1.edit();
-                editor1.putInt("selected_graph_period", menuItem.getItemId());
-                editor1.apply();
-                loadGraph(graph_measurement_displayed, menuItem.getItemId());
+            GraphPeriod period = GraphPeriod.fromMenuId(itemId);
+            if (selectedPeriod != period) {
+                selectedPeriod = period;
+                graphPreferences().edit().putString(GRAPH_PERIOD, period.name()).apply();
+                loadGraph();
             }
-        } else if (Metric.fromGraphId(itemId) != null) {
-            if (graph_measurement_displayed != menuItem.getItemId()) {
-                SharedPreferences settings2 = getActivity().getSharedPreferences(getActivity().getPackageName() + "_preferences", Context.MODE_PRIVATE);
-                SharedPreferences.Editor editor2 = settings2.edit();
-                editor2.putInt("selected_graph_measurement", menuItem.getItemId());
-                editor2.apply();
-                setIcon(menuItem.getItemId());
-                loadGraph(menuItem.getItemId(), graph_period_displayed);
-            }
+            return true;
         }
-        return false;
+        Metric metric = Metric.fromGraphId(itemId);
+        if (metric == null) return false;
+        if (selectedMetric != metric) {
+            selectedMetric = metric;
+            graphPreferences().edit().putString(GRAPH_METRIC, metric.name()).apply();
+            updateMetricIcon();
+            loadGraph();
+        }
+        return true;
     }
 
-    private void loadGraph(int item_id, int period_id) {
-        graph_measurement_displayed = item_id;
-        graph_period_displayed = period_id;
-        Metric metric = Metric.fromGraphId(item_id);
-        if (metric == null) metric = Metric.WEIGHT;
-        GraphPeriod period = GraphPeriod.fromMenuId(period_id);
-
+    private void loadGraph() {
+        Metric metric = selectedMetric;
+        GraphPeriod period = selectedPeriod;
         graphLayout.removeAllViews();
+        mChart = null;
         graphPoints = GraphSeriesBuilder.rawPoints(weights, metric, the_user);
         if (graphPoints.isEmpty()) {
             return;
