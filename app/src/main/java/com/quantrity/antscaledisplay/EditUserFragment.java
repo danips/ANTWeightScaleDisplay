@@ -26,6 +26,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
@@ -485,7 +486,7 @@ public class EditUserFragment extends Fragment implements MenuProvider {
     }
 
     private void beginGarminLoginTest(String username, String password) {
-        Activity activity = requireActivity();
+        ComponentActivity activity = requireActivity();
         garmin_test_task = garmin_test_executor.submit(() -> {
             GarminCredentialTester tester = new GarminCredentialTester(
                     new GarminHttpClient(), new DialogMfaCodeProvider(activity));

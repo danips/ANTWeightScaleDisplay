@@ -1,6 +1,8 @@
 package com.quantrity.antscaledisplay;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.RemoteException;
 
 import com.dsi.ant.IAnt_6;
@@ -33,11 +35,9 @@ final class AntWeightController implements AntServiceClient.Listener {
     private boolean profileSent;
     private boolean compositionUnavailable;
     private boolean finished;
-    private boolean successful;
+    private boolean saved;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final CompletionDelivery completionDelivery = new CompletionDelivery();
-    private AntWeightSession.Failure lastFailure;
-    private String lastFailureDetail;
-    private boolean failureDelivered;
     private AntWeightSession.Progress currentProgress;
 
     Weight weight = new Weight();
@@ -55,17 +55,14 @@ final class AntWeightController implements AntServiceClient.Listener {
         if (session != null && session.deviceInfo().hasAnyInfo()) {
             listener.onAntDeviceInfo(session.deviceInfo());
         }
-        deliverSuccessIfPending();
-        if (finished && !successful && lastFailure != null && !failureDelivered) {
-            failureDelivered = true;
-            listener.onAntFailure(lastFailure, lastFailureDetail);
-        }
+        deliverCompletion();
     }
     synchronized void detachListener(AntWeightListener listener) {
         if (listenerRef.get() == listener) listenerRef.clear();
     }
     boolean isRunning() { return session != null && !finished; }
     boolean hasDisplayableWeight() { return weight != null && weight.weight != -1; }
+    synchronized boolean hasSavedWeight() { return saved; }
     synchronized boolean completionDelivered() { return completionDelivery.wasClaimed(); }
     AntWeightSession.Progress progress() { return currentProgress; }
 
@@ -216,29 +213,28 @@ final class AntWeightController implements AntServiceClient.Listener {
         result.isMale = user.isMale;
         result.height = user.heightCentimeters();
         finished = true;
-        successful = true;
         cleanup();
-        AppRepository.get(context).upsertWeight(result, null, saveResult -> {
-            if (saveResult.isSuccess()) onMeasurementSaved();
-            else notifyPersistenceFailure(saveResult.message);
-        });
+        AppRepository.get(context).upsertWeight(result, null, this::onMeasurementPersisted);
     }
 
-    private synchronized void onMeasurementSaved() {
-        completionDelivery.markReady();
-        deliverSuccessIfPending();
-    }
-
-    private synchronized void deliverSuccessIfPending() {
-        AntWeightListener listener = listenerRef.get();
-        if (listener != null && completionDelivery.claim()) {
-            listener.onAntSuccess(weight, user, compositionUnavailable);
+    private synchronized void onMeasurementPersisted(RepositoryResult<Void> result) {
+        if (result.isSuccess()) {
+            saved = true;
+            completionDelivery.retain(listener -> listener.onAntSuccess(weight, user, compositionUnavailable));
+        } else {
+            weight = new Weight();
+            completionDelivery.retain(listener -> listener.onAntPersistenceFailure(result.message));
         }
+        dispatchCompletion();
     }
 
-    private synchronized void notifyPersistenceFailure(String message) {
-        AntWeightListener listener = listenerRef.get();
-        if (listener != null) listener.onAntPersistenceFailure(message);
+    private void dispatchCompletion() {
+        if (Looper.myLooper() == Looper.getMainLooper()) deliverCompletion();
+        else mainHandler.post(this::deliverCompletion);
+    }
+
+    private synchronized void deliverCompletion() {
+        completionDelivery.deliverTo(listenerRef.get());
     }
 
     private synchronized void notifyDeviceInfo() {
@@ -249,16 +245,11 @@ final class AntWeightController implements AntServiceClient.Listener {
     private synchronized void fail(AntWeightSession.Failure failure, String detail) {
         if (finished) return;
         finished = true;
-        lastFailure = failure;
-        lastFailureDetail = detail;
         weight = new Weight();
         if (session != null) session.finish();
         cleanup();
-        AntWeightListener listener = listenerRef.get();
-        if (listener != null) {
-            failureDelivered = true;
-            listener.onAntFailure(failure, detail);
-        }
+        completionDelivery.retain(listener -> listener.onAntFailure(failure, detail));
+        dispatchCompletion();
     }
 
     private void cleanup() {
@@ -284,19 +275,27 @@ final class AntWeightController implements AntServiceClient.Listener {
         if (listener != null) listener.onAntProgress(progress);
     }
 
+    interface Completion {
+        void deliver(AntWeightListener listener);
+    }
+
     static final class CompletionDelivery {
-        private boolean ready;
-        private boolean claimed;
+        private Completion pending;
+        private boolean delivered;
 
-        void markReady() { ready = true; }
-
-        boolean claim() {
-            if (!ready || claimed) return false;
-            claimed = true;
-            return true;
+        void retain(Completion result) {
+            if (pending == null && !delivered) pending = result;
         }
 
-        boolean wasClaimed() { return claimed; }
+        void deliverTo(AntWeightListener listener) {
+            if (listener == null || pending == null) return;
+            Completion result = pending;
+            pending = null;
+            delivered = true;
+            result.deliver(listener);
+        }
+
+        boolean wasClaimed() { return delivered; }
     }
 
     private static final class CommandFailedException extends RuntimeException {

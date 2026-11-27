@@ -1,7 +1,6 @@
 package com.quantrity.antscaledisplay;
 
 import android.Manifest;
-import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
@@ -14,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import androidx.activity.ComponentActivity;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -39,7 +39,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
     }
 
     private final Context context;
-    private final WeakReference<Activity> activityRef;
+    private final WeakReference<ComponentActivity> activityRef;
     private volatile Listener listener;
     private final GarminHistoryImporter importer;
     private final SecurityProviderCoordinator securityProvider;
@@ -54,12 +54,12 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
     private volatile boolean running;
     private volatile boolean closed;
 
-    GarminHistoryDownloadCoordinator(Activity activity, Listener listener,
+    GarminHistoryDownloadCoordinator(ComponentActivity activity, Listener listener,
                                      SecurityProviderCoordinator securityProvider) {
         this(activity, listener, new GarminHistoryImporter(), securityProvider);
     }
 
-    GarminHistoryDownloadCoordinator(Activity activity, Listener listener,
+    GarminHistoryDownloadCoordinator(ComponentActivity activity, Listener listener,
                                      GarminHistoryImporter importer,
                                      SecurityProviderCoordinator securityProvider) {
         context = activity.getApplicationContext();
@@ -99,7 +99,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
 
     synchronized boolean start(User user, List<Weight> existing) {
         if (closed || running || user == null) return false;
-        Activity activity = activityRef.get();
+        ComponentActivity activity = activityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
 
         running = true;
@@ -149,7 +149,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
 
     private void download(User user, ArrayList<Weight> existing) {
         try {
-            Activity activity = activityRef.get();
+            ComponentActivity activity = activityRef.get();
             if (closed || activity == null || activity.isFinishing() || activity.isDestroyed()) {
                 running = false;
                 return;

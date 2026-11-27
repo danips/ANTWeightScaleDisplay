@@ -27,6 +27,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -35,6 +36,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -282,6 +284,31 @@ public class AndroidBoundarySmokeTest {
         String reboundProgress = holder.totalProgressTV.getText().toString();
         assertFalse(reboundProgress.equals(context.getString(R.string.goal_progress_unavailable)));
         assertTrue(reboundProgress.contains("-10"));
+    }
+
+    @Test
+    public void destroyingMfaHostReleasesWorkerAndClosesRequest() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            AtomicReference<DialogMfaCodeProvider> provider = new AtomicReference<>();
+            scenario.onActivity(activity -> provider.set(new DialogMfaCodeProvider(activity)));
+            FutureTask<String> request = new FutureTask<>(() -> provider.get().requestCode());
+            Thread worker = new Thread(request, "mfa-smoke-worker");
+            worker.start();
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (worker.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+                    Thread.sleep(10);
+                }
+                assertEquals(Thread.State.WAITING, worker.getState());
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.recreate();
+                assertNull(request.get(5, TimeUnit.SECONDS));
+                assertFalse(NotificationRepository.getInstance().postMfaCode(
+                        "123456", System.currentTimeMillis()));
+            } finally {
+                request.cancel(true);
+            }
+        }
     }
 
     @Test

@@ -74,7 +74,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
         binding.fab.setOnClickListener(view -> {
             if (getActivity() != null) {
                 AntWeightController rw = state.selectedAntWeightController();
-                if (rw != null && rw.hasDisplayableWeight()) {
+                if (rw != null && rw.hasSavedWeight()) {
                     AppHost.from(this).openEditWeightFragment(rw.weight, rw.user, true);
                 } else {
                     AppHost.from(this).openEditWeightFragment(null, null, false);
@@ -183,7 +183,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
                         age, displayUser.isMale));
             }
 
-            if (rw != null && rw.hasDisplayableWeight()
+            if (rw != null && rw.hasSavedWeight()
                     && displayUser.gc_user != null && displayUser.gc_pass != null) {
                 if ((userToUpload != null) && (!enableUploadButton) && (displayUser.autoupload)) {
                     MainActivity.uploadButton(mainActivity, rw.weight, rw.user);
@@ -390,7 +390,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
         } else if (itemId == R.id.action_weight_upload) {
             if (getActivity() != null) {
                 AntWeightController controller = state.selectedAntWeightController();
-                if (controller != null && controller.hasDisplayableWeight()) {
+                if (controller != null && controller.hasSavedWeight()) {
                     MainActivity.uploadButton((MainActivity)getActivity(),
                             controller.weight,
                             controller.user);
@@ -496,6 +496,9 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
         if (!isAdded()) return;
         requireActivity().runOnUiThread(() -> {
             dismissAntProgress();
+            userToUpload = null;
+            enableUploadButton = false;
+            updateUi();
             if (getActivity() != null) AppHost.from(this).showMessage(
                     getString(R.string.repository_save_error, message));
         });

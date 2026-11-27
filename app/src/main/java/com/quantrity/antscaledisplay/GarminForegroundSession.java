@@ -1,7 +1,8 @@
 package com.quantrity.antscaledisplay;
 
-import android.app.Activity;
 import android.content.Context;
+
+import androidx.activity.ComponentActivity;
 
 import java.io.File;
 
@@ -11,7 +12,7 @@ final class GarminForegroundSession {
     private final GarminAuthenticator authenticator;
     private final GarminWeightService weightService;
 
-    GarminForegroundSession(User user, Activity activity) {
+    GarminForegroundSession(User user, ComponentActivity activity) {
         this(user, activity, new DialogMfaCodeProvider(activity));
     }
 
