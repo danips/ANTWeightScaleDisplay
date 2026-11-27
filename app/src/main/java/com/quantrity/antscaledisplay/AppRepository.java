@@ -334,6 +334,48 @@ final class AppRepository {
         }, callback);
     }
 
+    void mergeGarminHistory(String userUuid, List<Weight> candidates, MutationCallback callback) {
+        ArrayList<Weight> requested = new ArrayList<>(candidates.size());
+        for (Weight weight : candidates) requested.add(weight.copy());
+        execute(() -> {
+            if (requested.isEmpty()) return RepositoryResult.success(null);
+
+            ArrayList<Weight> candidate;
+            GarminHistoryImporter.DuplicateIndex duplicates;
+            synchronized (stateLock) {
+                if (findUser(users, userUuid) == null) {
+                    return mutationConflict("The Garmin history profile no longer exists");
+                }
+                candidate = new ArrayList<>(weights);
+                List<Weight> current = weightsByUser.get(userUuid);
+                duplicates = new GarminHistoryImporter.DuplicateIndex(userUuid,
+                        current == null ? Collections.emptyList() : current);
+            }
+
+            int originalSize = candidate.size();
+            for (Weight weight : requested) {
+                if (!userUuid.equals(weight.uuid)) {
+                    return mutationConflict("The Garmin history measurement belongs to another profile");
+                }
+                if (duplicates.contains(weight, weight.date)) continue;
+                candidate.add(weight);
+                duplicates.add(weight);
+            }
+            if (candidate.size() == originalSize) return RepositoryResult.success(null);
+
+            Collections.sort(candidate, new Weight.DateComparator());
+            RepositoryResult<Void> result = writeWeights(candidate);
+            if (result.isSuccess()) {
+                synchronized (stateLock) {
+                    weights.clear();
+                    weights.addAll(candidate);
+                    rebuildWeightIndexLocked();
+                }
+            }
+            return result;
+        }, callback);
+    }
+
     void deleteWeight(Weight weight, MutationCallback callback) {
         execute(() -> {
             ArrayList<Weight> candidate;

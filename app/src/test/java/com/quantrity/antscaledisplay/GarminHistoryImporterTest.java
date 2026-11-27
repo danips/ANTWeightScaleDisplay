@@ -14,7 +14,7 @@ public class GarminHistoryImporterTest {
     private static final long DUPLICATE_WINDOW_MILLIS = 2 * 60 * 60 * 1000L;
 
     @Test
-    public void importsNewMeasurementsAndKeepsExistingOnes() throws Exception {
+    public void returnsOnlyNewMeasurements() throws Exception {
         User user = user("user-one");
         Weight duplicate = weight("user-one", 1_000_000L, 70);
         duplicate.percentFat = 20;
@@ -30,10 +30,9 @@ public class GarminHistoryImporterTest {
                 (completed, total) -> progress.add(completed + "/" + total));
 
         assertEquals(3, result.received);
-        assertEquals(1, result.added);
-        assertEquals(2, result.weights.size());
+        assertEquals(1, result.candidates.size());
         assertEquals(1, result.comparisons);
-        Weight imported = result.weights.get(0);
+        Weight imported = result.candidates.get(0);
         assertEquals(20_000_000L, imported.date);
         assertEquals("user-one", imported.uuid);
         assertEquals(71.25, imported.weight, 0.001);
@@ -51,10 +50,10 @@ public class GarminHistoryImporterTest {
         existing.visceralFatRating = 7;
 
         GarminHistoryImporter.Result result = importOne(
-                measurement(1_000_000L, 70, ",\"visceralFat\":8"),
+                measurement(1_000_001L, 70, ",\"visceralFat\":8"),
                 Collections.singletonList(existing));
 
-        assertEquals(1, result.added);
+        assertEquals(1, result.candidates.size());
     }
 
     @Test
@@ -65,11 +64,11 @@ public class GarminHistoryImporterTest {
         GarminHistoryImporter.Result missingCandidate = importOne(
                 measurement(1_000_000L, 70, ""), Collections.singletonList(existing));
         GarminHistoryImporter.Result missingExisting = importOne(
-                measurement(1_000_000L, 70, ",\"visceralFat\":8"),
+                measurement(1_000_001L, 70, ",\"visceralFat\":8"),
                 Collections.singletonList(weight("user-one", 1_000_000L, 70)));
 
-        assertEquals(0, missingCandidate.added);
-        assertEquals(1, missingExisting.added);
+        assertEquals(0, missingCandidate.candidates.size());
+        assertEquals(1, missingExisting.candidates.size());
     }
 
     @Test
@@ -80,18 +79,18 @@ public class GarminHistoryImporterTest {
         olderExisting.metabolicAge = 30;
 
         GarminHistoryImporter.Result olderCandidate = importOne(
-                measurement(1_000_000L, 70, metabolicAgeField(30)),
+                measurement(1_000_001L, 70, metabolicAgeField(30)),
                 Collections.singletonList(youngerExisting));
         GarminHistoryImporter.Result youngerCandidate = importOne(
-                measurement(1_000_000L, 70, metabolicAgeField(28)),
+                measurement(1_000_001L, 70, metabolicAgeField(28)),
                 Collections.singletonList(olderExisting));
         GarminHistoryImporter.Result withinTolerance = importOne(
-                measurement(1_000_000L, 70, metabolicAgeField(29)),
+                measurement(1_000_001L, 70, metabolicAgeField(29)),
                 Collections.singletonList(olderExisting));
 
-        assertEquals(1, olderCandidate.added);
-        assertEquals(1, youngerCandidate.added);
-        assertEquals(0, withinTolerance.added);
+        assertEquals(1, olderCandidate.candidates.size());
+        assertEquals(1, youngerCandidate.candidates.size());
+        assertEquals(0, withinTolerance.candidates.size());
     }
 
     @Test
@@ -109,9 +108,9 @@ public class GarminHistoryImporterTest {
                 measurement(existingDate + DUPLICATE_WINDOW_MILLIS + 1, 70, ""),
                 Collections.singletonList(existing));
 
-        assertEquals(0, earlierBoundary.added);
-        assertEquals(0, laterBoundary.added);
-        assertEquals(1, outsideBoundary.added);
+        assertEquals(0, earlierBoundary.candidates.size());
+        assertEquals(0, laterBoundary.candidates.size());
+        assertEquals(1, outsideBoundary.candidates.size());
     }
 
     @Test
@@ -124,9 +123,7 @@ public class GarminHistoryImporterTest {
                 measurement(20_000_000L, 70, ""),
                 Arrays.asList(oldest, newest, matching));
 
-        assertEquals(0, result.added);
-        assertEquals(40_000_000L, result.weights.get(0).date);
-        assertEquals(1_000_000L, result.weights.get(2).date);
+        assertEquals(0, result.candidates.size());
     }
 
     @Test
@@ -140,7 +137,7 @@ public class GarminHistoryImporterTest {
         GarminHistoryImporter.Result result = importOne(
                 measurement(1_000_000L, 70, ""), existing);
 
-        assertEquals(0, result.added);
+        assertEquals(0, result.candidates.size());
         assertEquals(1, result.comparisons);
     }
 
@@ -154,11 +151,10 @@ public class GarminHistoryImporterTest {
         GarminHistoryImporter.Result first = importer.importHistory(
                 repeated, user("user-one"), Collections.emptyList(), (completed, total) -> {});
         GarminHistoryImporter.Result second = importer.importHistory(
-                repeated, user("user-one"), first.weights, (completed, total) -> {});
+                repeated, user("user-one"), first.candidates, (completed, total) -> {});
 
-        assertEquals(1, first.added);
-        assertEquals(0, second.added);
-        assertEquals(1, second.weights.size());
+        assertEquals(1, first.candidates.size());
+        assertEquals(0, second.candidates.size());
     }
 
     @Test
@@ -172,7 +168,7 @@ public class GarminHistoryImporterTest {
         GarminHistoryImporter.Result result = importOne(
                 measurement(5_000 * day, 70, ""), existing);
 
-        assertEquals(0, result.added);
+        assertEquals(0, result.candidates.size());
         assertTrue("date index should inspect only nearby candidates", result.comparisons <= 3);
     }
 

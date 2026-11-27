@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,15 +17,13 @@ final class GarminHistoryImporter {
     }
 
     static final class Result {
-        final ArrayList<Weight> weights;
+        final ArrayList<Weight> candidates;
         final int received;
-        final int added;
         final int comparisons;
 
-        Result(ArrayList<Weight> weights, int received, int added, int comparisons) {
-            this.weights = weights;
+        Result(ArrayList<Weight> candidates, int received, int comparisons) {
+            this.candidates = candidates;
             this.received = received;
-            this.added = added;
             this.comparisons = comparisons;
         }
     }
@@ -61,10 +58,7 @@ final class GarminHistoryImporter {
             duplicates.add(weight);
         }
 
-        ArrayList<Weight> merged = new ArrayList<>(existing);
-        merged.addAll(imported);
-        Collections.sort(merged, new Weight.DateComparator());
-        return new Result(merged, summaries.length(), imported.size(), duplicates.comparisons);
+        return new Result(imported, summaries.length(), duplicates.comparisons);
     }
 
     private static Weight decode(JSONObject source) throws Exception {
@@ -119,7 +113,7 @@ final class GarminHistoryImporter {
         return repeated;
     }
 
-    private static final class DuplicateIndex {
+    static final class DuplicateIndex {
         private final Map<Long, ArrayList<Weight>> buckets = new HashMap<>();
         int comparisons;
 
@@ -149,7 +143,7 @@ final class GarminHistoryImporter {
                     long delta = date - existing.date;
                     if (delta < -DUPLICATE_WINDOW_MILLIS
                             || delta > DUPLICATE_WINDOW_MILLIS) continue;
-                    if (matches(candidate, existing)) return true;
+                    if (delta == 0 || matches(candidate, existing)) return true;
                 }
             }
             return false;

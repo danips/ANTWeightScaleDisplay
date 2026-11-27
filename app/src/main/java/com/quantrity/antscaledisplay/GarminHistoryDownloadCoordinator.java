@@ -34,7 +34,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
     private static final int NOTIFICATION_ID = 0;
 
     interface Listener {
-        void onHistoryImported(ArrayList<Weight> weights, int added);
+        void onHistoryImported(String userUuid, ArrayList<Weight> candidates);
         void onHistoryDownloadFailed(String message);
     }
 
@@ -173,7 +173,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
                     json, user, existing, this::showProgress);
             if (closed || Thread.currentThread().isInterrupted()) return;
             cancelNotification();
-            mainHandler.post(() -> deliver(result));
+            mainHandler.post(() -> deliver(user.uuid, result));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             running = false;
@@ -184,12 +184,12 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
         }
     }
 
-    private void deliver(GarminHistoryImporter.Result result) {
+    private void deliver(String userUuid, GarminHistoryImporter.Result result) {
         running = false;
         if (closed) return;
         Listener currentListener = listener;
         if (currentListener != null) {
-            currentListener.onHistoryImported(result.weights, result.added);
+            currentListener.onHistoryImported(userUuid, result.candidates);
         }
     }
 

@@ -339,6 +339,67 @@ public class AppRepositoryTest {
     }
 
     @Test
+    public void garminImportMergesWithMeasurementsCommittedDuringDownload() throws Exception {
+        writeFixture("users", "users.json");
+        assertTrue(repository.reloadState().isSuccess());
+        User user = repository.selectedUser();
+        Weight edited = weightFor(user.uuid, 20_000_000L, 70);
+        Weight deleted = weightFor(user.uuid, 40_000_000L, 71);
+        assertTrue(upsertWeightAndWait(edited, null).isSuccess());
+        assertTrue(upsertWeightAndWait(deleted, null).isSuccess());
+        List<Weight> downloadBaseline = repository.selectedUserWeights();
+
+        Weight replacement = edited.copy();
+        replacement.weight = 72;
+        assertTrue(upsertWeightAndWait(replacement, edited).isSuccess());
+        assertTrue(deleteWeightAndWait(repository.findWeight(user.uuid, deleted.date)).isSuccess());
+        Weight local = weightFor(user.uuid, 60_000_000L, 73);
+        assertTrue(upsertWeightAndWait(local, null).isSuccess());
+
+        GarminHistoryImporter importer = new GarminHistoryImporter();
+        List<Weight> empty = importer.importHistory("{\"dailyWeightSummaries\":[]}",
+                user, downloadBaseline, (done, total) -> {}).candidates;
+        blockWrites("history");
+        try {
+            assertTrue(mergeGarminHistoryAndWait(user.uuid, empty).isSuccess());
+        } finally {
+            unblockWrites("history");
+        }
+
+        String history = "{\"dailyWeightSummaries\":["
+                + "{\"latestWeight\":{\"date\":40000000,\"weight\":71000}},"
+                + "{\"latestWeight\":{\"date\":60000001,\"weight\":73000}},"
+                + "{\"latestWeight\":{\"date\":80000000,\"weight\":74000}}]}";
+        List<Weight> candidates = importer.importHistory(history, user, downloadBaseline,
+                (done, total) -> {}).candidates;
+        assertEquals(2, candidates.size());
+        blockWrites("history");
+        try {
+            assertFalse(mergeGarminHistoryAndWait(user.uuid, candidates).isSuccess());
+            assertNull(repository.findWeight(user.uuid, 80_000_000L));
+        } finally {
+            unblockWrites("history");
+        }
+
+        assertTrue(mergeGarminHistoryAndWait(user.uuid, candidates).isSuccess());
+        assertTrue(mergeGarminHistoryAndWait(user.uuid, candidates).isSuccess());
+        List<Weight> stored = repository.loadWeights().value;
+        assertEquals(3, stored.size());
+        assertEquals(72, findWeight(stored, user.uuid, edited.date).weight, 0);
+        assertEquals(73, findWeight(stored, user.uuid, local.date).weight, 0);
+        assertEquals(74, findWeight(stored, user.uuid, 80_000_000L).weight, 0);
+        assertNull(findWeight(stored, user.uuid, deleted.date));
+    }
+
+    private RepositoryResult<Void> mergeGarminHistoryAndWait(String userUuid, List<Weight> weights)
+            throws Exception {
+        java.util.concurrent.CompletableFuture<RepositoryResult<Void>> result =
+                new java.util.concurrent.CompletableFuture<>();
+        repository.mergeGarminHistory(userUuid, weights, result::complete);
+        return result.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    @Test
     public void asynchronousMutationReportsSuccessAndPersistsBeforeCallback() throws Exception {
         assertTrue(repository.reloadState().isSuccess());
         Weight weight = new Weight();

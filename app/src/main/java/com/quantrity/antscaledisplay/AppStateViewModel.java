@@ -157,8 +157,9 @@ public final class AppStateViewModel extends AndroidViewModel {
         repository.upsertGoal(goal, onMainThread(callback));
     }
 
-    void replaceWeights(List<Weight> weights, AppRepository.MutationCallback callback) {
-        repository.replaceWeights(weights, onMainThread(callback));
+    void mergeGarminHistory(String userUuid, List<Weight> candidates,
+                            AppRepository.MutationCallback callback) {
+        repository.mergeGarminHistory(userUuid, candidates, onMainThread(callback));
     }
 
     void deleteWeight(Weight weight, AppRepository.MutationCallback callback) {

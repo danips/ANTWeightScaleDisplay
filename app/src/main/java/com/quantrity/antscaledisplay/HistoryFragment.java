@@ -281,12 +281,12 @@ public class HistoryFragment extends Fragment implements MenuProvider,
     private void downloadGarminHistory() {
         if (historyDownload == null || historyDownload.isRunning()) return;
         User user = state.selectedUser();
-        historyDownload.start(user, state.users(), state.weights());
+        historyDownload.start(user, state.users(), state.selectedWeights());
     }
 
     @Override
-    public void onHistoryImported(ArrayList<Weight> weights, int added) {
-        state.replaceWeights(weights, result -> {
+    public void onHistoryImported(String userUuid, ArrayList<Weight> candidates) {
+        state.mergeGarminHistory(userUuid, candidates, result -> {
             if (showMutationFailure(result)) return;
             User selectedUser = state.selectedUser();
             if (mAdapter != null && selectedUser != null) {
