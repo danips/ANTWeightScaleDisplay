@@ -10,24 +10,31 @@ import static org.junit.Assert.assertTrue;
 import android.app.Notification;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.FeatureInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.StrictMode;
 import android.security.NetworkSecurityPolicy;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 import android.widget.ArrayAdapter;
+import android.widget.CheckedTextView;
 import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.view.GravityCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
@@ -42,6 +49,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -49,6 +57,101 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public class AndroidBoundarySmokeTest {
+    @Test
+    public void everyDrawerDestinationKeepsItsTitleAndCheckedRowAcrossRecreation()
+            throws Exception {
+        AppRepository repository = AppRepository.get(ApplicationProvider.getApplicationContext());
+        assertTrue(repository.reloadState().isSuccess());
+        awaitMutation(callback -> repository.upsertUser(user("drawer-qa-profile"), callback));
+
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            for (NavigationDestination destination : NavigationDestination.values()) {
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawer_layout);
+                    drawer.openDrawer(GravityCompat.START, false);
+                    assertTrue(drawer.isDrawerOpen(GravityCompat.START));
+                    assertTrue(activity.findViewById(destination.viewId).performClick());
+                    assertDestination(activity, destination);
+                });
+                scenario.moveToState(Lifecycle.State.CREATED);
+                scenario.moveToState(Lifecycle.State.RESUMED);
+                scenario.recreate();
+                scenario.onActivity(activity -> assertDestination(activity, destination));
+            }
+        }
+    }
+
+    private static void assertDestination(MainActivity activity, NavigationDestination expected) {
+        activity.getSupportFragmentManager().executePendingTransactions();
+        Fragment current = activity.getSupportFragmentManager().findFragmentById(R.id.content_frame);
+        assertTrue(expected.name(), expected.matches(current));
+        assertEquals(expected.name(), activity.getString(expected.titleResource),
+                activity.getSupportActionBar().getTitle());
+        for (NavigationDestination destination : NavigationDestination.values()) {
+            CheckedTextView row = activity.findViewById(destination.viewId);
+            assertNotNull(row.getCompoundDrawablesRelative()[0]);
+            AccessibilityNodeInfo info = row.createAccessibilityNodeInfo();
+            assertTrue(info.isCheckable());
+            assertEquals(destination == expected, info.isChecked());
+        }
+    }
+
+    @Test
+    public void graphRendersHistoryAndMigratesSelectionsAcrossRecreation() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        AppRepository repository = AppRepository.get(context);
+        assertTrue(repository.reloadState().isSuccess());
+        User owner = user("graph-qa-profile");
+        awaitMutation(callback -> repository.upsertUser(owner, callback));
+        Weight measurement = new Weight();
+        measurement.uuid = owner.uuid;
+        measurement.date = System.currentTimeMillis();
+        measurement.weight = 75;
+        measurement.muscleMass = 32;
+        awaitMutation(callback -> repository.upsertWeight(measurement, null, callback));
+        SharedPreferences preferences = context.getSharedPreferences(
+                context.getPackageName() + "_preferences", Context.MODE_PRIVATE);
+        String metricKey = "selected_graph_measurement";
+        String periodKey = "selected_graph_period";
+        preferences.edit().putInt(metricKey, Metric.MUSCLEMASS.getGraphId())
+                .putInt(periodKey, GraphPeriod.MONTH.menuId).apply();
+
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                activity.findViewById(R.id.nav_graphs).performClick();
+                assertGraphRenders(activity);
+            });
+            assertEquals(Metric.MUSCLEMASS.name(), preferences.getString(metricKey, null));
+            assertEquals(GraphPeriod.MONTH.name(), preferences.getString(periodKey, null));
+            scenario.recreate();
+            scenario.onActivity(AndroidBoundarySmokeTest::assertGraphRenders);
+        } finally {
+            preferences.edit().remove(metricKey).remove(periodKey).apply();
+        }
+    }
+
+    private static void assertGraphRenders(MainActivity activity) {
+        activity.getSupportFragmentManager().executePendingTransactions();
+        android.view.ViewGroup graph = activity.findViewById(R.id.graph);
+        assertNotNull(graph);
+        assertEquals(1, graph.getChildCount());
+    }
+
+    @Test
+    public void representativeLocalesResolveTranslatedNavigationLabels() {
+        Context context = ApplicationProvider.getApplicationContext();
+        String[] languages = {"en", "ar", "pt-PT", "ja"};
+        String[] labels = {"Users", "المستخدمين", "Usuários", "ユーザー"};
+        for (int index = 0; index < languages.length; index++) {
+            Configuration configuration = new Configuration(context.getResources().getConfiguration());
+            configuration.setLocale(Locale.forLanguageTag(languages[index]));
+            Context localized = context.createConfigurationContext(configuration);
+            assertEquals(labels[index], localized.getString(R.string.lateral_menu_option_users));
+            assertEquals(index == 1 ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR,
+                    localized.getResources().getConfiguration().getLayoutDirection());
+        }
+    }
+
     @Test
     public void editableUserAndGoalFieldsHaveExactlyOneProgrammaticLabel() {
         Context context = ApplicationProvider.getApplicationContext();

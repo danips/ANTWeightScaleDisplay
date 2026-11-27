@@ -119,7 +119,11 @@ public class MainActivity extends AppCompatActivity
         } else {
             Fragment restored = getSupportFragmentManager().findFragmentById(R.id.content_frame);
             NavigationDestination selected = NavigationDestination.forFragment(restored);
-            if (selected != null) selectNavigationDestination(selected);
+            if (selected != null) {
+                selectNavigationDestination(selected);
+                setTitle(restored instanceof EditWeightFragment
+                        ? R.string.weight_edit_fragment_edit_weight : selected.titleResource);
+            }
         }
         state.ensureLoaded();
     }
