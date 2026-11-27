@@ -155,12 +155,13 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
                 }
             }
 
+            int age = displayUser.ageAt(displayWeight.date);
             MeasurementPresentationFactory.MetricDisplay weightDisplay =
                     presentationFactory.metric(Metric.WEIGHT, displayUser, displayWeight,
-                            lastWeight, displayUser.age, displayUser.isMale);
+                            lastWeight, age, displayUser.isMale);
             MeasurementPresentationFactory.MetricDisplay bmiDisplay =
-                    presentationFactory.bmi(displayUser, displayWeight, displayUser.height_cm,
-                            displayUser.age, displayUser.isMale);
+                    presentationFactory.bmi(displayUser, displayWeight, displayUser.heightCentimeters(),
+                            age, displayUser.isMale);
             binding.weightTV.setText(weightDisplay.primaryText);
             binding.bmiTV.setText(bmiDisplay.available ? bmiDisplay.primaryText : "-");
             updateBMIStatus(binding.iconWeight, binding.bmiDescTV, bmiDisplay);
@@ -179,7 +180,7 @@ public class WeightFragment extends Fragment implements MenuProvider, AntWeightL
             for (Metric metric : CARD_METRICS) {
                 updateCardData(cardBinding(metric), presentationFactory.metric(
                         metric, displayUser, displayWeight, lastWeight,
-                        displayUser.age, displayUser.isMale));
+                        age, displayUser.isMale));
             }
 
             if (rw != null && rw.hasDisplayableWeight()

@@ -8,6 +8,19 @@ import org.junit.Test;
 
 public class AntWeightSessionTest {
     @Test
+    public void profilePageDerivesAgeAtTheSuppliedDateAndUsesWholeCentimeters() {
+        User user = user();
+        user.birthdate = new java.util.GregorianCalendar(1990, 6, 20).getTimeInMillis();
+        user.setHeightInFeetAndInches(5, 11);
+        AntWeightSession session = new AntWeightSession(user);
+        long first = new java.util.GregorianCalendar(2026, 6, 19).getTimeInMillis();
+        long second = new java.util.GregorianCalendar(2026, 6, 20).getTimeInMillis();
+        assertEquals(35, session.profilePage(first)[8] & 0x7f);
+        assertEquals(36, session.profilePage(second)[8] & 0x7f);
+        assertEquals(180, session.profilePage(second)[9] & 0xff);
+    }
+
+    @Test
     public void capturedSequenceTransitionsToCompleteMeasurement() {
         User user = user();
         AntWeightSession session = new AntWeightSession(
@@ -119,8 +132,7 @@ public class AntWeightSessionTest {
 
     private static User user() {
         User user = new User();
-        user.age = 35;
-        user.height_cm = 180;
+        user.setHeightCentimeters(180);
         user.isMale = true;
         return user;
     }

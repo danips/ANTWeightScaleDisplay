@@ -51,8 +51,8 @@ final class GarminHistoryImporter {
             if (duplicates.contains(weight, date)) continue;
             weight.date = date;
             weight.uuid = user.uuid;
-            weight.height = user.height_cm;
-            weight.age = user.age;
+            weight.height = user.heightCentimeters();
+            weight.age = user.ageAt(date);
             weight.isMale = user.isMale;
             imported.add(weight);
             duplicates.add(weight);

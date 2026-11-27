@@ -222,7 +222,7 @@ class HistoryAdapter extends RecyclerView.Adapter<HistoryAdapter.ViewHolder> {
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         final Weight item = mDataset.get(position);
         holder.weight = item;
-        int age_then = User.calcAge(user.birthdate, item.date);
+        int age_then = user.ageAt(item.date);
         bindExpansion(holder, item);
         bindHeader(holder, item, age_then);
         if (isExpanded(item)) bindDetails(holder, item, age_then);
@@ -239,7 +239,7 @@ class HistoryAdapter extends RecyclerView.Adapter<HistoryAdapter.ViewHolder> {
         holder.weight = item;
         bindExpansion(holder, item);
         if (isExpanded(item)) {
-            bindDetails(holder, item, User.calcAge(user.birthdate, item.date));
+            bindDetails(holder, item, user.ageAt(item.date));
         }
     }
 

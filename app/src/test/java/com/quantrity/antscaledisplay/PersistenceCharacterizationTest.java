@@ -18,7 +18,7 @@ public class PersistenceCharacterizationTest {
         User currentReloaded = roundTrip(current);
         assertEquals("user-current-001", currentReloaded.uuid);
         assertEquals(User.MassUnit.KG, currentReloaded.mass_unit);
-        assertEquals(168, currentReloaded.height_cm);
+        assertEquals(168, currentReloaded.heightCentimeters());
         assertTrue(currentReloaded.autoupload);
         assertTrue(currentReloaded.show_fat_mass);
         assertEquals("oauth1-token-placeholder", currentReloaded.garminOauth1Token);
@@ -29,16 +29,37 @@ public class PersistenceCharacterizationTest {
 
         User legacy = new User(fixture.getJSONObject(1));
         assertEquals(User.MassUnit.LB, legacy.mass_unit);
-        assertEquals(180, legacy.height_cm);
+        assertEquals(180, legacy.heightCentimeters());
         assertTrue(legacy.autoupload);
         assertFalse(legacy.show_fat_mass);
 
         User legacyReloaded = roundTrip(legacy);
         assertEquals("user-legacy-002", legacyReloaded.uuid);
         assertEquals(User.MassUnit.LB, legacyReloaded.mass_unit);
-        assertEquals(5, legacyReloaded.height_ft);
-        assertEquals(11, legacyReloaded.height_in);
+        assertEquals(5, legacyReloaded.heightFeet());
+        assertEquals(11, legacyReloaded.heightInches());
         assertTrue(legacyReloaded.isLifetimeAthlete);
+    }
+
+    @Test
+    public void heightAndUnitPreferenceRoundTripForAllProfileUnits() throws Exception {
+        User user = new User(new JSONArray(FixtureLoader.load("users.json")).getJSONObject(0));
+        for (User.MassUnit massUnit : User.MassUnit.values()) {
+            user.mass_unit = massUnit;
+            user.setHeightCentimeters(168);
+            User metric = roundTrip(user);
+            assertEquals(massUnit, metric.mass_unit);
+            assertTrue(metric.usesCentimeters());
+            assertEquals(168, metric.heightCentimeters());
+
+            user.setHeightInFeetAndInches(5, 11);
+            User imperial = roundTrip(user);
+            assertEquals(massUnit, imperial.mass_unit);
+            assertFalse(imperial.usesCentimeters());
+            assertEquals(5, imperial.heightFeet());
+            assertEquals(11, imperial.heightInches());
+            assertEquals(180, imperial.heightCentimeters());
+        }
     }
 
     @Test

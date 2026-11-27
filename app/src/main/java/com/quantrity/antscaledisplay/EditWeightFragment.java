@@ -385,8 +385,8 @@ public class EditWeightFragment extends Fragment implements MenuProvider {
         }
 
         the_weight.uuid = the_user.uuid;
-        the_weight.height = the_user.height_cm;
-        the_weight.age = User.calcAge(the_user.birthdate, the_weight.date);
+        the_weight.height = the_user.heightCentimeters();
+        the_weight.age = the_user.ageAt(the_weight.date);
         the_weight.isMale = the_user.isMale;
 
         for (MetricField field : metricFields.values()) {

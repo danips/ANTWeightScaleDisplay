@@ -142,55 +142,48 @@ public class EditUserFragment extends Fragment implements MenuProvider {
             return null;
         }
         tmp.birthdate = birthdate_millis;
-        tmp.age = User.calcAgeNow(birthdate_millis);
-        if ((tmp.age < 1) || (tmp.age > 127)) {
+        int age = tmp.ageAt(System.currentTimeMillis());
+        if ((age < 1) || (age > 127)) {
             showMessage(R.string.edit_user_fragment_msg_age_invalid);
             return null;
         }
         switch (sp_units.getSelectedItemPosition()) {
             case 0:
                 tmp.mass_unit = User.MassUnit.KG;
-                tmp.usesCm = true;
                 break;
             case 1:
                 tmp.mass_unit = User.MassUnit.LB;
-                tmp.usesCm = true;
                 break;
             case 2:
                 tmp.mass_unit = User.MassUnit.ST;
-                tmp.usesCm = true;
                 break;
             case 3:
                 tmp.mass_unit = User.MassUnit.KG;
-                tmp.usesCm = false;
                 break;
             case 4:
                 tmp.mass_unit = User.MassUnit.LB;
-                tmp.usesCm = false;
                 break;
             case 5:
                 tmp.mass_unit = User.MassUnit.ST;
-                tmp.usesCm = false;
                 break;
         }
 
-        if (tmp.usesCm) {
+        if (sp_units.getSelectedItemPosition() < 3) {
             if (et_height_cm.getText().length() == 0) {
                 showMessage(R.string.edit_user_fragment_msg_height_missing);
                 return null;
             }
-            tmp.height_cm = Integer.parseInt(et_height_cm.getText().toString().trim());
+            tmp.setHeightCentimeters(Integer.parseInt(et_height_cm.getText().toString().trim()));
         } else {
             if ((et_height_ft.getText().length() == 0) || (et_height_in.getText().length() == 0)) {
 
                 showMessage(R.string.edit_user_fragment_msg_height_missing);
                 return null;
             }
-            tmp.height_ft = Integer.parseInt(et_height_ft.getText().toString().trim());
-            tmp.height_in = Integer.parseInt(et_height_in.getText().toString().trim());
-            tmp.height_cm = (int)(tmp.height_ft * 30.48 + tmp.height_in * 2.54);
+            tmp.setHeightInFeetAndInches(Integer.parseInt(et_height_ft.getText().toString().trim()),
+                    Integer.parseInt(et_height_in.getText().toString().trim()));
         }
-        if ((tmp.height_cm > 255) || ((tmp.height_ft >= 8) && (tmp.height_in >= 4))) {
+        if (tmp.heightCentimeters() > 255) {
             showMessage(R.string.edit_user_fragment_msg_height_invalid);
             return null;
         }
@@ -229,21 +222,21 @@ public class EditUserFragment extends Fragment implements MenuProvider {
         birthdate_millis = user.birthdate;
         if (user.mass_unit == User.MassUnit.LB)
         {
-            sp_units.setSelection((user.usesCm) ? 1 : 4);
+            sp_units.setSelection((user.usesCentimeters()) ? 1 : 4);
         }
         else if (user.mass_unit == User.MassUnit.ST)
         {
-            sp_units.setSelection((user.usesCm) ? 2 : 5);
+            sp_units.setSelection((user.usesCentimeters()) ? 2 : 5);
         }
         else
         {
-            sp_units.setSelection((user.usesCm) ? 0 : 3);
+            sp_units.setSelection((user.usesCentimeters()) ? 0 : 3);
         }
-        if (user.usesCm) {
-            et_height_cm.setText(String.format(Locale.getDefault(),"%d",user.height_cm));
+        if (user.usesCentimeters()) {
+            et_height_cm.setText(String.format(Locale.getDefault(),"%d",user.heightCentimeters()));
         } else {
-            et_height_ft.setText(String.format(Locale.getDefault(),"%d",user.height_ft));
-            et_height_in.setText(String.format(Locale.getDefault(),"%d",user.height_in));
+            et_height_ft.setText(String.format(Locale.getDefault(),"%d",user.heightFeet()));
+            et_height_in.setText(String.format(Locale.getDefault(),"%d",user.heightInches()));
         }
         sp_activity.setSelection(user.activity_level);
         cb_lifetime_athlete.setChecked(user.isLifetimeAthlete);

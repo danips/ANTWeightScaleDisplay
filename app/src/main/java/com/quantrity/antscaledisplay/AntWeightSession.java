@@ -192,14 +192,14 @@ final class AntWeightSession {
                 && message[3] == (byte) 0x01 && (message[4] & 0xff) == event;
     }
 
-    byte[] profilePage() {
+    byte[] profilePage(long date) {
         byte[] page = {(byte) 0x09, (byte) 0x4e, (byte) 0x00, (byte) 0x3a,
                 (byte) 0xff, (byte) 0xff, (byte) 0x03, (byte) 0xff,
                 (byte) 0x00, (byte) 0x00, (byte) 0x00};
         page[4] = (byte) ((profileId >> 8) & 0xff);
         page[5] = (byte) (profileId & 0xff);
-        page[8] = (byte) ((user.isMale ? 0x80 : 0x00) | (byte) user.age);
-        page[9] = (byte) user.height_cm;
+        page[8] = (byte) ((user.isMale ? 0x80 : 0x00) | (byte) user.ageAt(date));
+        page[9] = (byte) user.heightCentimeters();
         page[10] = (byte) ((user.isLifetimeAthlete ? 0x80 : 0x00)
                 | (byte) user.activity_level);
         return page;

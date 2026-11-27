@@ -124,12 +124,12 @@ public class AndroidBoundarySmokeTest {
         AppRepository repository = AppRepository.get(context);
         assertTrue(repository.reloadState().isSuccess());
         User user = user("muscle-only-segment-user");
-        user.height_cm = 180;
+        user.setHeightCentimeters(180);
         Weight weight = new Weight();
         weight.uuid = user.uuid;
         weight.date = System.currentTimeMillis();
         weight.weight = 75;
-        weight.height = user.height_cm;
+        weight.height = user.heightCentimeters();
         weight.leftArmMuscleMass = 3.2;
         awaitMutation(callback -> repository.upsertUser(user, callback));
         awaitMutation(callback -> repository.upsertWeight(weight, null, callback));
@@ -214,13 +214,12 @@ public class AndroidBoundarySmokeTest {
         assertTrue(repository.reloadState().isSuccess());
         User user = user("editor-user");
         user.birthdate = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(365 * 30L);
-        user.height_cm = 180;
-        user.usesCm = true;
+        user.setHeightCentimeters(180);
         Weight persisted = new Weight();
         persisted.uuid = user.uuid;
         persisted.date = System.currentTimeMillis();
         persisted.weight = 75;
-        persisted.height = user.height_cm;
+        persisted.height = user.heightCentimeters();
         persisted.age = 30;
 
         awaitMutation(callback -> repository.upsertUser(user, callback));

@@ -237,8 +237,7 @@ public class MeasurementPresentationFactoryTest {
     private static User user() {
         User user = new User();
         user.mass_unit = User.MassUnit.KG;
-        user.height_cm = 180;
-        user.age = 35;
+        user.setHeightCentimeters(180);
         user.isMale = true;
         return user;
     }

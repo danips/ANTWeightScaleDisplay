@@ -181,8 +181,8 @@ public class GarminHistoryImporterTest {
     private static User user(String uuid) {
         User user = new User();
         user.uuid = uuid;
-        user.height_cm = 180;
-        user.age = 42;
+        user.setHeightCentimeters(180);
+        user.birthdate = new java.util.GregorianCalendar(1928, java.util.Calendar.JANUARY, 1).getTimeInMillis();
         user.isMale = true;
         return user;
     }

@@ -111,20 +111,20 @@ class UsersAdapter extends RecyclerView.Adapter<UsersAdapter.ViewHolder> {
 
         holder.user = item;
         holder.nameTV.setText(item.name);
-        String age = mContext.getString(R.string.weight_fragment_years_tag, item.age);
-        if (item.usesCm) {
+        String age = mContext.getString(R.string.weight_fragment_years_tag, item.ageAt(System.currentTimeMillis()));
+        if (item.usesCentimeters()) {
             holder.descTV.setText(mContext.getString(
                     R.string.format_user_description_cm,
                     age,
-                    item.height_cm,
+                    item.heightCentimeters(),
                     mContext.getString(R.string.edit_user_fragment_units_tag_cm)));
         } else {
             holder.descTV.setText(mContext.getString(
                     R.string.format_user_description_imperial,
                     age,
-                    item.height_ft,
+                    item.heightFeet(),
                     mContext.getString(R.string.edit_user_fragment_units_tag_ft),
-                    item.height_in,
+                    item.heightInches(),
                     mContext.getString(R.string.edit_user_fragment_units_tag_in)));
         }
         holder.userIV.setColorFilter((item.isMale) ? BLUE : PINK, PorterDuff.Mode.SRC_IN);

@@ -82,7 +82,7 @@ final class MeasurementPresentationFactory {
         return metric(metric, user, weight, value, previousValue, age, male);
     }
 
-    MetricDisplay bmi(User user, Weight weight, int heightCentimeters, int age, boolean male) {
+    MetricDisplay bmi(User user, Weight weight, double heightCentimeters, int age, boolean male) {
         double value = weight.weight == -1 || heightCentimeters <= 0
                 ? -1 : weight.weight / Math.pow(heightCentimeters / 100.0, 2);
         return metric(Metric.BMI, user, weight, value, -1, age, male);

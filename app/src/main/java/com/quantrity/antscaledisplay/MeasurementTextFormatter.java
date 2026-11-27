@@ -47,13 +47,13 @@ final class MeasurementTextFormatter {
         body.append(strings.get(R.string.edit_user_fragment_user)).append(": ")
                 .append(user.name).append('\n');
         body.append(strings.get(R.string.edit_user_fragment_height)).append(": ");
-        if (user.usesCm) {
-            body.append(user.height_cm).append(' ')
+        if (user.usesCentimeters()) {
+            body.append(user.heightCentimeters()).append(' ')
                     .append(strings.get(R.string.edit_user_fragment_units_tag_cm));
         } else {
-            body.append(user.height_ft).append(' ')
+            body.append(user.heightFeet()).append(' ')
                     .append(strings.get(R.string.edit_user_fragment_units_tag_ft))
-                    .append(user.height_in).append(' ')
+                    .append(user.heightInches()).append(' ')
                     .append(strings.get(R.string.edit_user_fragment_units_tag_in));
         }
         body.append('\n');

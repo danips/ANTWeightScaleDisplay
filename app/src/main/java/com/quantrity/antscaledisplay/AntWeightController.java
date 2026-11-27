@@ -166,7 +166,7 @@ final class AntWeightController implements AntServiceClient.Listener {
                     schedule(10, () -> fail(AntWeightSession.Failure.SEARCH_TIMEOUT, null));
                     break;
                 case SEND_PROFILE:
-                    require(receiver.ANTTxMessage(session.profilePage()), "ANTTxMessage");
+                    require(receiver.ANTTxMessage(session.profilePage(System.currentTimeMillis())), "ANTTxMessage");
                     if (!profileSent) {
                         cancelTimeout();
                         profileSent = true;
@@ -205,15 +205,16 @@ final class AntWeightController implements AntServiceClient.Listener {
     private synchronized void succeed() {
         if (finished || !session.hasCompleteMeasurement()) return;
         Weight result = session.weight();
+        int age = user.ageAt(result.date);
         if (result.percentFat == -1 && !compositionUnavailable) {
-            result.percentFat = 1.2 * (result.weight / Math.pow(user.height_cm / 100.0, 2))
-                    + 0.23 * user.age - (user.isMale ? 10.8 : 0) - 5.4;
+            result.percentFat = 1.2 * (result.weight / Math.pow(user.heightCentimeters() / 100.0, 2))
+                    + 0.23 * age - (user.isMale ? 10.8 : 0) - 5.4;
         }
         result.activityLevel = user.activity_level + (user.isLifetimeAthlete ? 0x10 : 0);
         result.uuid = user.uuid;
-        result.age = user.age;
+        result.age = age;
         result.isMale = user.isMale;
-        result.height = user.height_cm;
+        result.height = user.heightCentimeters();
         finished = true;
         successful = true;
         cleanup();

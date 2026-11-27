@@ -65,8 +65,7 @@ public class MeasurementTextFormatterTest {
         User user = new User();
         user.name = "Ada";
         user.email_to = "person@example.com";
-        user.height_cm = 168;
-        user.usesCm = true;
+        user.setHeightCentimeters(168);
         user.mass_unit = User.MassUnit.KG;
         return user;
     }

@@ -25,13 +25,11 @@ public class User {
     String name;
     boolean isMale;
     long birthdate;
-    int age;
-    int height_cm;
-    int height_ft;
-    int height_in;
+    private enum HeightUnit { CENTIMETERS, FEET_AND_INCHES }
+    private HeightUnit heightUnit = HeightUnit.FEET_AND_INCHES;
+    private long heightHundredthsCm;
     int activity_level;
     boolean isLifetimeAthlete;
-    boolean usesCm;
     MassUnit mass_unit;
     boolean autoupload;
     boolean show_fat_mass;
@@ -61,13 +59,10 @@ public class User {
         copy.name = name;
         copy.isMale = isMale;
         copy.birthdate = birthdate;
-        copy.age = age;
-        copy.height_cm = height_cm;
-        copy.height_ft = height_ft;
-        copy.height_in = height_in;
+        copy.heightHundredthsCm = heightHundredthsCm;
+        copy.heightUnit = heightUnit;
         copy.activity_level = activity_level;
         copy.isLifetimeAthlete = isLifetimeAthlete;
-        copy.usesCm = usesCm;
         copy.mass_unit = mass_unit;
         copy.autoupload = autoupload;
         copy.show_fat_mass = show_fat_mass;
@@ -81,9 +76,8 @@ public class User {
     boolean hasSameProfile(User other) {
         return Objects.equals(uuid, other.uuid) && Objects.equals(name, other.name)
                 && isMale == other.isMale && birthdate == other.birthdate
-                && height_cm == other.height_cm && height_ft == other.height_ft
-                && height_in == other.height_in && activity_level == other.activity_level
-                && isLifetimeAthlete == other.isLifetimeAthlete && usesCm == other.usesCm
+                && heightHundredthsCm == other.heightHundredthsCm && heightUnit == other.heightUnit
+                && activity_level == other.activity_level && isLifetimeAthlete == other.isLifetimeAthlete
                 && mass_unit == other.mass_unit && autoupload == other.autoupload
                 && show_fat_mass == other.show_fat_mass && Objects.equals(email_to, other.email_to)
                 && hasSameGarminLogin(other);
@@ -122,9 +116,22 @@ public class User {
         garminDiClientId = source.garminDiClientId;
     }
 
-    static int calcAgeNow(long time_in_millis) {
-        return calcAge(time_in_millis, Calendar.getInstance().getTimeInMillis());
+    void setHeightCentimeters(int centimeters) {
+        heightHundredthsCm = 100L * centimeters;
+        heightUnit = HeightUnit.CENTIMETERS;
     }
+
+    void setHeightInFeetAndInches(int feet, int inches) {
+        heightHundredthsCm = (12L * feet + inches) * 254;
+        heightUnit = HeightUnit.FEET_AND_INCHES;
+    }
+
+    boolean usesCentimeters() { return heightUnit == HeightUnit.CENTIMETERS; }
+    long heightCentimeters() { return heightHundredthsCm / 100; }
+    long heightFeet() { return Math.round(heightHundredthsCm / 254.0) / 12; }
+    long heightInches() { return Math.round(heightHundredthsCm / 254.0) % 12; }
+
+    int ageAt(long date) { return calcAge(birthdate, date); }
 
     static int calcAge(long birth, long date) {
         Calendar dob = Calendar.getInstance();
@@ -132,7 +139,10 @@ public class User {
         Calendar when = Calendar.getInstance();
         when.setTimeInMillis(date);
         int age = when.get(Calendar.YEAR) - dob.get(Calendar.YEAR);
-        if (when.get(Calendar.DAY_OF_YEAR) < dob.get(Calendar.DAY_OF_YEAR)) age--;
+        int month = when.get(Calendar.MONTH);
+        int birthMonth = dob.get(Calendar.MONTH);
+        if (month < birthMonth || (month == birthMonth
+                && when.get(Calendar.DAY_OF_MONTH) < dob.get(Calendar.DAY_OF_MONTH))) age--;
         return age;
     }
 
@@ -148,21 +158,17 @@ public class User {
             birthdate.set(Calendar.MILLISECOND, 0);
             this.birthdate = birthdate.getTimeInMillis();
         }
-        this.age = calcAgeNow(this.birthdate);
 
-        this.usesCm = obj.getBoolean("usesCm");
         try {
             this.mass_unit = MassUnit.valueOf(obj.getString("mass_unit"));
         } catch (JSONException e)
         {
             this.mass_unit = obj.getBoolean("usesKg") ? MassUnit.KG : MassUnit.LB;
         }
-        if (this.usesCm) {
-            this.height_cm = obj.getInt("height_cm");
+        if (obj.getBoolean("usesCm")) {
+            setHeightCentimeters(obj.getInt("height_cm"));
         } else {
-            this.height_ft = obj.getInt("height_ft");
-            this.height_in = obj.getInt("height_in");
-            this.height_cm = (int)(this.height_ft * 30.48 + this.height_in * 2.54);
+            setHeightInFeetAndInches(obj.getInt("height_ft"), obj.getInt("height_in"));
         }
         this.activity_level = obj.getInt("activity_level");
         this.isLifetimeAthlete = obj.getBoolean("isLifetimeAthlete");
@@ -189,15 +195,15 @@ public class User {
         serializedObj.put("name", this.name);
         serializedObj.put("isMale", this.isMale);
         serializedObj.put("birthdate", this.birthdate);
-        if (this.usesCm) {
-            serializedObj.put("height_cm", this.height_cm);
+        if (usesCentimeters()) {
+            serializedObj.put("height_cm", heightCentimeters());
         } else {
-            serializedObj.put("height_ft", this.height_ft);
-            serializedObj.put("height_in", this.height_in);
+            serializedObj.put("height_ft", heightFeet());
+            serializedObj.put("height_in", heightInches());
         }
         serializedObj.put("activity_level", this.activity_level);
         serializedObj.put("isLifetimeAthlete", this.isLifetimeAthlete);
-        serializedObj.put("usesCm", this.usesCm);
+        serializedObj.put("usesCm", usesCentimeters());
         serializedObj.put("mass_unit", this.mass_unit.getStatus());
         serializedObj.put("gc_user", this.gc_user);
         serializedObj.put("garminOauth1Token",this.garminOauth1Token);

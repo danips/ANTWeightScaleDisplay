@@ -19,6 +19,16 @@ public class MeasurementCalculationTest {
     }
 
     @Test
+    public void ageFollowsTheCalendarBirthdayAcrossLeapYears() {
+        User user = new User();
+        user.birthdate = utcDate(2000, Calendar.FEBRUARY, 29).getTimeInMillis();
+        assertEquals(24, user.ageAt(utcDate(2025, Calendar.FEBRUARY, 28).getTimeInMillis()));
+        assertEquals(25, user.ageAt(utcDate(2025, Calendar.MARCH, 1).getTimeInMillis()));
+        user.birthdate = utcDate(2000, Calendar.JULY, 20).getTimeInMillis();
+        assertEquals(25, user.ageAt(utcDate(2025, Calendar.JULY, 20).getTimeInMillis()));
+    }
+
+    @Test
     public void fatPercentageConvertsToMassForConfiguredUnits() {
         User user = new User();
         user.show_fat_mass = true;
