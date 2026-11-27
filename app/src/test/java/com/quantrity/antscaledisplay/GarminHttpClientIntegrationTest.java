@@ -52,7 +52,7 @@ public class GarminHttpClientIntegrationTest {
         assertTrue(redirected.body.contains("redirect=beta"));
         assertTrue(get(client, "/echo", false).body.contains("redirect=beta"));
 
-        client.clearCookies();
+        client.resetSession();
         assertEquals("", get(client, "/echo", false).body);
     }
 

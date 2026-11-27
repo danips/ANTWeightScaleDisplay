@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -305,6 +306,8 @@ public class GarminAuthenticatorTest {
     @Test
     public void networkFailureReportsExactStageAndRedactsUrlQuery() {
         GarminHttpClient.Transport transport = new GarminHttpClient.Transport() {
+            @Override public void resetSession() {}
+
             int requestCount;
 
             @Override
@@ -436,6 +439,8 @@ public class GarminAuthenticatorTest {
 
         assertEquals("first-refresh", first.tokens.refreshToken);
         assertEquals("second-refresh", second.tokens.refreshToken);
+        assertEquals(Arrays.asList(false, false), transport.dirtyAtLogin);
+        assertEquals(2, transport.sessionResets);
     }
 
     @Test
@@ -546,14 +551,24 @@ public class GarminAuthenticatorTest {
     private static final class FakeTransport implements GarminHttpClient.Transport {
         final Deque<GarminHttpClient.Response> responses = new ArrayDeque<>();
         final List<GarminHttpClient.Request> requests = new ArrayList<>();
+        final List<Boolean> dirtyAtLogin = new ArrayList<>();
+        private boolean dirty = true;
+        int sessionResets;
 
         FakeTransport(GarminHttpClient.Response... responses) {
             Collections.addAll(this.responses, responses);
         }
 
+        @Override public void resetSession() {
+            dirty = false;
+            sessionResets++;
+        }
+
         @Override
         public GarminHttpClient.Response execute(GarminHttpClient.Request request) {
             requests.add(request);
+            if (request.url.contains("/mobile/api/login")) dirtyAtLogin.add(dirty);
+            dirty = true;
             if (responses.isEmpty()) throw new AssertionError("Unexpected request " + request.url);
             return responses.removeFirst();
         }

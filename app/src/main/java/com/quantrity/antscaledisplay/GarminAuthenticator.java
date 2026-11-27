@@ -158,7 +158,7 @@ final class GarminAuthenticator {
         boolean usedMfa = false;
         Stage currentStage = Stage.CREDENTIALS;
         try {
-            http.clearCookies();
+            http.resetSession();
             Map<String, String> mobileParameters = mobileParameters();
             Map<String, String> mobileHeaders = mobileHeaders();
             JSONObject login = new JSONObject();

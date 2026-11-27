@@ -125,6 +125,8 @@ public class GarminWeightServiceTest {
 
         CapturingTransport(GarminHttpClient.Response response) { this.response = response; }
 
+        @Override public void resetSession() {}
+
         @Override
         public GarminHttpClient.Response execute(GarminHttpClient.Request request) {
             this.request = request;

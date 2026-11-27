@@ -24,6 +24,7 @@ class GarminHttpClient {
             + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
     interface Transport {
+        void resetSession();
         Response execute(Request request) throws Exception;
     }
 
@@ -98,11 +99,7 @@ class GarminHttpClient {
                 json.toString().getBytes(StandardCharsets.UTF_8), followRedirects);
     }
 
-    void clearCookies() {
-        if (transport instanceof UrlConnectionTransport) {
-            ((UrlConnectionTransport) transport).clearCookies();
-        }
-    }
+    void resetSession() { transport.resetSession(); }
 
     private static String appendQuery(String url, Map<String, String> query) throws Exception {
         if (query == null || query.isEmpty()) return url;
@@ -172,7 +169,7 @@ class GarminHttpClient {
             }
         }
 
-        void clearCookies() { cookies.getCookieStore().removeAll(); }
+        @Override public void resetSession() { cookies.getCookieStore().removeAll(); }
 
         private static String join(List<String> values) {
             StringBuilder result = new StringBuilder();
