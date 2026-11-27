@@ -58,7 +58,7 @@ public class MetricDefinitionTest {
         assertNotEquals(0, metric.getGraphColor());
         assertNotEquals(null, metric.getUnit());
         assertEquals(metric, Metric.fromGraphId(metric.getGraphId()));
-        assertEquals(metric, Metric.fromGoalPosition(metric.getMetricCode() - 1));
+        assertEquals(1, java.util.Collections.frequency(Metric.goalMetrics(), metric));
     }
 
     @Test

@@ -46,39 +46,40 @@ final class UserSpinnerController {
                     break;
                 }
             }
-            if (users.size() > SEARCH_THRESHOLD) enableSearch(spinner);
+            if (users.size() > SEARCH_THRESHOLD) enableSearch(spinner, users);
         }
         spinner.setOnItemSelectedListener(listener);
         return spinner;
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private void enableSearch(Spinner spinner) {
+    private void enableSearch(Spinner spinner, ArrayList<User> users) {
         spinner.setOnTouchListener((view, event) -> {
             if (event.getAction() != MotionEvent.ACTION_UP) return false;
-            showSearch(spinner);
+            showSearch(spinner, users);
             return true;
         });
         spinner.setOnKeyListener((view, keyCode, event) -> {
             if (keyCode != KeyEvent.KEYCODE_DPAD_CENTER) return false;
-            showSearch(spinner);
+            showSearch(spinner, users);
             return true;
         });
     }
 
-    private void showSearch(Spinner spinner) {
-        ArrayList<User> users = state.users();
-        ArrayList<String> names = new ArrayList<>();
-        for (User user : users) names.add(user.toString());
-        SpinnerDialog dialog = new SpinnerDialog(activity, names,
+    private void showSearch(Spinner spinner, ArrayList<User> users) {
+        SpinnerDialog dialog = new SpinnerDialog(activity, users,
                 activity.getString(R.string.edit_user_fragment_user));
         dialog.setCancellable(true);
         dialog.setShowKeyboard(true);
-        dialog.bindOnSpinnerListener((item, position) -> {
-            User selected = users.get(position);
-            state.selectUser(selected);
-            spinner.setSelection(position);
-            dialog.closeSpinnerDialog();
+        dialog.bindOnSpinnerListener(userUuid -> {
+            User selected = state.findUser(userUuid);
+            if (selected == null) return;
+            for (int position = 0; position < users.size(); position++) {
+                if (!Objects.equals(users.get(position).uuid, selected.uuid)) continue;
+                state.selectUser(selected);
+                spinner.setSelection(position);
+                break;
+            }
         });
         dialog.showSpinnerDialog();
     }

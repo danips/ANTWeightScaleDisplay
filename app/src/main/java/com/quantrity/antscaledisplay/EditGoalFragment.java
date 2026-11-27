@@ -11,6 +11,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.Spinner;
 
@@ -22,6 +23,7 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.quantrity.antscaledisplay.databinding.FragmentEditGoalBinding;
 
+import java.util.ArrayList;
 import java.util.Calendar;
 
 public class EditGoalFragment extends Fragment implements MenuProvider {
@@ -100,7 +102,8 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
     }
 
     private Metric selectedMetric() {
-        return Metric.fromGoalPosition(typeSpinner.getSelectedItemPosition());
+        MetricOption selection = (MetricOption) typeSpinner.getSelectedItem();
+        return selection == null ? Metric.WEIGHT : selection.metric;
     }
 
     private void showGoal() {
@@ -129,7 +132,7 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
         goal.type = Metric.WEIGHT;
         goal.show_fat_mass = user.show_fat_mass;
         colorPicker.setColor(goal.color);
-        typeSpinner.setSelection(0);
+        typeSpinner.setSelection(Metric.goalMetrics().indexOf(goal.type));
 
         Calendar calendar = Calendar.getInstance();
         goal.start_date = startDateMillis = calendar.getTimeInMillis();
@@ -145,8 +148,7 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
         endValue.setCanonicalValue(initial);
     }
 
-    private void changeMetric(int position) {
-        Metric metric = Metric.fromGoalPosition(position);
+    private void changeMetric(Metric metric) {
         goal.type = metric;
         double initial = last == null ? 0 : metric.goalValue(last, goal.show_fat_mass);
         if (initial == -1) initial = 0;
@@ -207,6 +209,7 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
         }
         last = state.lastSelectedWeight();
         typeSpinner.setEnabled(goal == null);
+        if (goal != null) typeSpinner.setSelection(Metric.goalMetrics().indexOf(goal.type));
         Metric initialMetric = goal == null ? Metric.WEIGHT : goal.type;
         boolean showFatMass = goal == null ? user.show_fat_mass : goal.show_fat_mass;
         startValue.configure(initialMetric, user, showFatMass);
@@ -220,6 +223,14 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
 
     private void bindViews() {
         typeSpinner = binding.spType;
+        ArrayList<MetricOption> options = new ArrayList<>();
+        for (Metric metric : Metric.goalMetrics()) {
+            options.add(new MetricOption(metric, getString(metric.getLabelRes())));
+        }
+        ArrayAdapter<MetricOption> adapter = new ArrayAdapter<>(requireContext(),
+                android.R.layout.simple_spinner_item, options);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        typeSpinner.setAdapter(adapter);
         typeSpinner.setEnabled(goal == null);
         startDate = binding.etStartDate;
         endDate = binding.etEndDate;
@@ -263,7 +274,8 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
         typeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view,
                                                   int position, long id) {
-                if (goal != null && !needsSync) changeMetric(position);
+                Metric metric = ((MetricOption) parent.getItemAtPosition(position)).metric;
+                if (goal != null && !needsSync && goal.type != metric) changeMetric(metric);
             }
 
             @Override public void onNothingSelected(AdapterView<?> parent) {}
@@ -290,7 +302,6 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
             }
             return;
         }
-        if (goal != null) typeSpinner.setSelection(goal.type.getMetricCode() - 1);
         showGoal();
         needsSync = false;
     }
@@ -328,5 +339,16 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
             return true;
         }
         return false;
+    }
+    static final class MetricOption {
+        final Metric metric;
+        private final String label;
+
+        MetricOption(Metric metric, String label) {
+            this.metric = metric;
+            this.label = label;
+        }
+
+        @NonNull @Override public String toString() { return label; }
     }
 }

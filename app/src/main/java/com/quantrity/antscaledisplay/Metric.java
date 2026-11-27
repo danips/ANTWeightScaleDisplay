@@ -148,10 +148,6 @@ public enum Metric {
         return null;
     }
 
-    public static Metric fromGoalPosition(int position) {
-        return position >= 0 && position < GOAL_METRICS.size() ? GOAL_METRICS.get(position) : WEIGHT;
-    }
-
     public static List<Metric> goalMetrics() { return GOAL_METRICS; }
     public static List<Metric> exportMetrics() { return EXPORT_METRICS; }
     public static List<Metric> emailMetrics() { return EMAIL_METRICS; }

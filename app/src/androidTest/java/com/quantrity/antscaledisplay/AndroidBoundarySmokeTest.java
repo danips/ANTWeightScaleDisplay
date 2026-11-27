@@ -8,6 +8,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Notification;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.pm.FeatureInfo;
 import android.content.pm.PackageInfo;
@@ -19,6 +20,9 @@ import android.security.NetworkSecurityPolicy;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import androidx.core.app.NotificationCompat;
@@ -284,6 +288,72 @@ public class AndroidBoundarySmokeTest {
         String reboundProgress = holder.totalProgressTV.getText().toString();
         assertFalse(reboundProgress.equals(context.getString(R.string.goal_progress_unavailable)));
         assertTrue(reboundProgress.contains("-10"));
+    }
+
+    @Test
+    public void searchingDuplicateUserNamesReturnsTheClickedUuid() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            AtomicReference<String> chosen = new AtomicReference<>();
+            AtomicReference<ListView> rows = new AtomicReference<>();
+            CountDownLatch filtered = new CountDownLatch(1);
+            scenario.onActivity(activity -> {
+                ArrayList<User> users = new ArrayList<>();
+                for (int i = 0; i < 10; i++) users.add(user("another-profile-" + i));
+                User first = user("first-match");
+                first.name = "Same";
+                User second = user("second-match");
+                second.name = "same";
+                users.add(first);
+                users.add(second);
+                SpinnerDialog dialog = new SpinnerDialog(activity, users, "Select user");
+                dialog.bindOnSpinnerListener(chosen::set);
+                AlertDialog window = dialog.showSpinnerDialog();
+                ListView list = window.findViewById(R.id.list);
+                rows.set(list);
+                ((ArrayAdapter<?>) list.getAdapter()).getFilter().filter("same",
+                        count -> filtered.countDown());
+            });
+            assertTrue(filtered.await(5, TimeUnit.SECONDS));
+            scenario.onActivity(activity -> {
+                ListView list = rows.get();
+                assertEquals(2, list.getCount());
+                assertTrue(list.performItemClick(list.getChildAt(0), 0, list.getItemIdAtPosition(0)));
+            });
+            assertEquals("first-match", chosen.get());
+        }
+    }
+
+    @Test
+    public void existingGoalRestoresTypedMetricAfterRecreation() throws Exception {
+        AppRepository repository = AppRepository.get(ApplicationProvider.getApplicationContext());
+        assertTrue(repository.reloadState().isSuccess());
+        User owner = user("typed-goal-owner");
+        awaitMutation(callback -> repository.upsertUser(owner, callback));
+        Goal existing = goal(owner.uuid);
+        existing.type = Metric.goalMetrics().get(Metric.goalMetrics().size() - 1);
+        awaitMutation(callback -> repository.upsertGoal(existing, null, callback));
+
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> activity.openEditGoalFragment(existing));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> assertGoalSelection(activity, existing.type));
+            scenario.recreate();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> assertGoalSelection(activity, existing.type));
+        }
+    }
+
+    private static void assertGoalSelection(MainActivity activity, Metric selectedMetric) {
+        Spinner spinner = activity.findViewById(R.id.sp_type);
+        assertNotNull(spinner);
+        assertFalse(spinner.isEnabled());
+        assertEquals(Metric.goalMetrics().size(), spinner.getCount());
+        for (int i = 0; i < spinner.getCount(); i++) {
+            EditGoalFragment.MetricOption option = (EditGoalFragment.MetricOption) spinner.getItemAtPosition(i);
+            assertEquals(Metric.goalMetrics().get(i), option.metric);
+            assertEquals(activity.getString(option.metric.getLabelRes()), option.toString());
+        }
+        assertEquals(selectedMetric, ((EditGoalFragment.MetricOption) spinner.getSelectedItem()).metric);
     }
 
     @Test
