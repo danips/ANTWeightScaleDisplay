@@ -29,16 +29,12 @@ final class AppRepository {
     private static final String GOALS_FILE_NAME = "goals";
     private static volatile AppRepository instance;
 
-    private final AtomicJsonFile usersFile;
-    private final AtomicJsonFile historyFile;
-    private final AtomicJsonFile goalsFile;
     private final UserJsonCodec userCodec = new UserJsonCodec();
     private final WeightJsonCodec weightCodec = new WeightJsonCodec();
     private final GoalJsonCodec goalCodec = new GoalJsonCodec();
     private final AtomicJsonDataset dataset;
     private final ExecutorService writeExecutor;
     private final SelectionStore selectionStore;
-    private final File filesDirectory;
     private final Object stateLock = new Object();
     private final ArrayList<User> users = new ArrayList<>();
     private final ArrayList<Weight> weights = new ArrayList<>();
@@ -73,10 +69,6 @@ final class AppRepository {
 
     AppRepository(File filesDirectory, SelectionStore selectionStore,
                   AtomicJsonDataset.CommitObserver commitObserver) {
-        this.filesDirectory = filesDirectory;
-        usersFile = new AtomicJsonFile(new File(filesDirectory, USERS_FILE_NAME));
-        historyFile = new AtomicJsonFile(new File(filesDirectory, HISTORY_FILE_NAME));
-        goalsFile = new AtomicJsonFile(new File(filesDirectory, GOALS_FILE_NAME));
         dataset = new AtomicJsonDataset(filesDirectory, BackupArchive.DATA_FILES, commitObserver);
         this.selectionStore = selectionStore;
         writeExecutor = Executors.newSingleThreadExecutor(runnable -> {
@@ -87,33 +79,21 @@ final class AppRepository {
     }
 
     RepositoryResult<List<User>> loadUsers() {
-        RepositoryResult<Void> recovered = dataset.recover();
-        if (!recovered.isSuccess()) {
-            return RepositoryResult.failure(recovered.message, recovered.error);
-        }
-        RepositoryResult<String> read = usersFile.read();
+        RepositoryResult<String> read = dataset.read(USERS_FILE_NAME);
         if (!read.isSuccess()) return RepositoryResult.failure(read.message, read.error);
         if (read.value == null || read.value.isEmpty()) return RepositoryResult.success(new ArrayList<>());
         return userCodec.decode(read.value);
     }
 
     RepositoryResult<List<Weight>> loadWeights() {
-        RepositoryResult<Void> recovered = dataset.recover();
-        if (!recovered.isSuccess()) {
-            return RepositoryResult.failure(recovered.message, recovered.error);
-        }
-        RepositoryResult<String> read = historyFile.read();
+        RepositoryResult<String> read = dataset.read(HISTORY_FILE_NAME);
         if (!read.isSuccess()) return RepositoryResult.failure(read.message, read.error);
         if (read.value == null || read.value.isEmpty()) return RepositoryResult.success(new ArrayList<>());
         return weightCodec.decode(read.value);
     }
 
     RepositoryResult<List<Goal>> loadGoals() {
-        RepositoryResult<Void> recovered = dataset.recover();
-        if (!recovered.isSuccess()) {
-            return RepositoryResult.failure(recovered.message, recovered.error);
-        }
-        RepositoryResult<String> read = goalsFile.read();
+        RepositoryResult<String> read = dataset.read(GOALS_FILE_NAME);
         if (!read.isSuccess()) return RepositoryResult.failure(read.message, read.error);
         if (read.value == null || read.value.isEmpty()) return RepositoryResult.success(new ArrayList<>());
         return goalCodec.decode(read.value);
@@ -502,13 +482,13 @@ final class AppRepository {
     private RepositoryResult<Void> writeWeights(List<Weight> weights) {
         RepositoryResult<String> encoded = weightCodec.encode(weights);
         if (!encoded.isSuccess()) return RepositoryResult.failure(encoded.message, encoded.error);
-        return historyFile.write(encoded.value);
+        return dataset.write(HISTORY_FILE_NAME, encoded.value);
     }
 
     private RepositoryResult<Void> writeGoals(List<Goal> goals) {
         RepositoryResult<String> encoded = goalCodec.encode(goals);
         if (!encoded.isSuccess()) return RepositoryResult.failure(encoded.message, encoded.error);
-        return goalsFile.write(encoded.value);
+        return dataset.write(GOALS_FILE_NAME, encoded.value);
     }
 
     RepositoryResult<Void> updateGarminTokensSynchronously(User tokenSource) {
@@ -568,7 +548,7 @@ final class AppRepository {
     private RepositoryResult<Void> writeUsers(List<User> users) {
         RepositoryResult<String> encoded = userCodec.encode(users);
         if (!encoded.isSuccess()) return RepositoryResult.failure(encoded.message, encoded.error);
-        return usersFile.write(encoded.value);
+        return dataset.write(USERS_FILE_NAME, encoded.value);
     }
 
     private RepositoryResult<Map<String, String>> encodeDataset(

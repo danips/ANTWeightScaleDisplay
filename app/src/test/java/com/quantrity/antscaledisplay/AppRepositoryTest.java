@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.json.JSONArray;
 import org.junit.After;
@@ -26,6 +27,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -69,6 +72,54 @@ public class AppRepositoryTest {
         assertEquals(2, repository.loadUsers().value.size());
         assertEquals(2, repository.loadWeights().value.size());
         assertEquals(2, repository.loadGoals().value.size());
+    }
+
+    @Test
+    public void usersReadWaitsForRestoreToCommitOrRollBack() throws Exception {
+        for (boolean failRestore : new boolean[]{false, true}) {
+            File directory = temporaryFolder.newFolder("restore-read-" + failRestore);
+            writeFixture(directory, "users", "users.json");
+            writeFixture(directory, "history", "history.json");
+            writeFixture(directory, "goals", "goals.json");
+            Map<String, String> replacement = fixtureDataset();
+            replacement.put("users", "[]");
+            byte[] backup = archive(replacement);
+            CountDownLatch usersReplaced = new CountDownLatch(1);
+            CountDownLatch finishRestore = new CountDownLatch(1);
+            AppRepository target = new AppRepository(directory, null, (name, index) -> {
+                if (index != 1) return;
+                usersReplaced.countDown();
+                if (!finishRestore.await(5, TimeUnit.SECONDS) || failRestore) {
+                    throw new IllegalStateException("Restore interrupted after replacing users");
+                }
+            });
+            ExecutorService callers = Executors.newFixedThreadPool(2);
+            try {
+                Future<RepositoryResult<Integer>> restore = callers.submit(() ->
+                        target.restoreBackupSynchronously(new ByteArrayInputStream(backup)));
+                assertTrue(usersReplaced.await(5, TimeUnit.SECONDS));
+                CountDownLatch readStarted = new CountDownLatch(1);
+                Future<RepositoryResult<List<User>>> read = callers.submit(() -> {
+                    readStarted.countDown();
+                    return target.loadUsers();
+                });
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS));
+                try {
+                    read.get(100, TimeUnit.MILLISECONDS);
+                    fail("Read must wait for the dataset transaction to finish");
+                } catch (TimeoutException expected) {
+                    finishRestore.countDown();
+                }
+                assertEquals(!failRestore, restore.get(5, TimeUnit.SECONDS).isSuccess());
+                RepositoryResult<List<User>> committed = read.get(5, TimeUnit.SECONDS);
+                assertTrue(committed.isSuccess());
+                assertEquals(failRestore ? 2 : 0, committed.value.size());
+            } finally {
+                finishRestore.countDown();
+                callers.shutdownNow();
+                target.close();
+            }
+        }
     }
 
     @Test

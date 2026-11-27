@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Journals replacement of a fixed group of JSON files as one recoverable generation. */
+/** Owns the JSON files and journals replacement of the group as one recoverable generation. */
 final class AtomicJsonDataset {
     interface CommitObserver {
         void beforeWrite(String name, int index) throws Exception;
@@ -58,7 +58,20 @@ final class AtomicJsonDataset {
         return RepositoryResult.success(values);
     }
 
-    synchronized RepositoryResult<Void> recover() {
+    synchronized RepositoryResult<String> read(String name) {
+        RepositoryResult<Void> recovered = recover();
+        if (!recovered.isSuccess()) {
+            return RepositoryResult.failure(recovered.message, recovered.error);
+        }
+        return targets.get(name).read();
+    }
+
+    synchronized RepositoryResult<Void> write(String name, String value) {
+        RepositoryResult<Void> recovered = recover();
+        return recovered.isSuccess() ? targets.get(name).write(value) : recovered;
+    }
+
+    private RepositoryResult<Void> recover() {
         RepositoryResult<String> markerRead = marker.read();
         if (!markerRead.isSuccess()) {
             return RepositoryResult.failure(markerRead.message, markerRead.error);
