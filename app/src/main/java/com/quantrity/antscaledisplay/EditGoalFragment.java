@@ -35,6 +35,7 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
             | DateUtils.FORMAT_NUMERIC_DATE | DateUtils.FORMAT_SHOW_YEAR;
 
     private Goal goal;
+    private Goal originalGoal;
     private User user;
     private Weight last;
     private AppStateViewModel state;
@@ -68,12 +69,12 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
     }
 
     private Goal validatedGoal() {
-        if (!modelReady || getActivity() == null || !datesAreValid()) return null;
+        if (!modelReady || goal == null || getActivity() == null || !datesAreValid()) return null;
         LocalizedNumberParser.Result parsedStart = startValue.readCanonicalValue();
         LocalizedNumberParser.Result parsedEnd = endValue.readCanonicalValue();
         if (!parsedStart.isValid() || !parsedEnd.isValid()) return null;
 
-        Goal result = goal == null ? new Goal() : goal;
+        Goal result = goal.copy();
         result.uuid = user.uuid;
         result.type = selectedMetric();
         result.start_date = startDateMillis;
@@ -196,11 +197,12 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
 
     private void initializeModels() {
         if (modelReady) return;
-        goal = requestedGoalUuid == null ? null
-                : state.findGoal(requestedGoalUuid, requestedGoalStart, requestedGoalType);
+        originalGoal = requestedGoalUuid == null ? null : state.findGoal(requestedGoalUuid,
+                requestedGoalStart, Metric.valueOf(requestedGoalType));
+        goal = originalGoal == null ? null : originalGoal.copy();
         user = state.findUser(requestedUserUuid);
-        if (user == null) {
-            if (getActivity() != null) AppHost.from(this).closeEditGoalFragment(null);
+        if (user == null || (requestedGoalUuid != null && originalGoal == null)) {
+            if (getActivity() != null) AppHost.from(this).closeEditGoalFragment(null, null);
             return;
         }
         last = state.lastSelectedWeight();
@@ -315,13 +317,13 @@ public class EditGoalFragment extends Fragment implements MenuProvider {
 
     @Override public boolean onMenuItemSelected(@NonNull MenuItem item) {
         if (item.getItemId() == R.id.action_editgoal_cancel) {
-            if (getActivity() != null) AppHost.from(this).closeEditGoalFragment(null);
+            if (getActivity() != null) AppHost.from(this).closeEditGoalFragment(null, null);
             return true;
         }
         if (item.getItemId() == R.id.action_editgoal_done) {
             Goal result = validatedGoal();
             if (result != null && getActivity() != null) {
-                AppHost.from(this).closeEditGoalFragment(result);
+                AppHost.from(this).closeEditGoalFragment(result, originalGoal);
             }
             return true;
         }

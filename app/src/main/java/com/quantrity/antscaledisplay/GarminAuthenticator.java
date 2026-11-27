@@ -38,7 +38,7 @@ final class GarminAuthenticator {
     };
 
     enum SignInResult { SUCCESS, CANCELLED, INVALID, RETRY }
-    enum RenewalResult { SUCCESS, RETRY, INVALID }
+    enum RenewalResult { SUCCESS, RETRY, INVALID, SUPERSEDED }
     enum FailureKind {
         NONE, INVALID_CREDENTIALS, RATE_LIMITED, NETWORK, SERVER, PROTOCOL, STORAGE, CANCELLED
     }
@@ -82,16 +82,35 @@ final class GarminAuthenticator {
         }
     }
 
+    enum Persistence { FOREGROUND, BACKGROUND }
+    enum TokenWrite { SAVED, SUPERSEDED, FAILED }
+
+    /** Also represents older saved profiles with only access or only renewal credentials. */
+    static final class SavedSession {
+        final String accessToken;
+        final long accessExpiry;
+        final String refreshToken;
+        final String clientId;
+        final boolean legacyCredentials;
+
+        SavedSession(String accessToken, long accessExpiry, String refreshToken,
+                     String clientId, boolean legacyCredentials) {
+            this.accessToken = accessToken;
+            this.accessExpiry = accessExpiry;
+            this.refreshToken = refreshToken;
+            this.clientId = clientId;
+            this.legacyCredentials = legacyCredentials;
+        }
+
+        boolean hasRenewal() {
+            return DiTokenSet.hasValue(refreshToken) && DiTokenSet.hasValue(clientId);
+        }
+    }
+
     interface TokenStore {
-        String accessToken();
-        long accessExpiry();
-        String oauth1Token();
-        String oauth1Secret();
-        String diRefreshToken();
-        String diClientId();
-        boolean discardLegacySession();
-        boolean storeDi(String accessToken, long accessExpiry, String refreshToken,
-                        String clientId, boolean tokensOnly);
+        SavedSession savedSession();
+        TokenWrite discardLegacySession();
+        TokenWrite storeDi(DiTokenSet replacement, Persistence persistence);
         void scheduleRefresh();
     }
 
@@ -115,15 +134,23 @@ final class GarminAuthenticator {
     }
 
     SignInReport signInDetailed(String username, String password, boolean forceCredentials) {
-        if (hasLegacySession() && !tokens.discardLegacySession()) {
-            return report(SignInResult.RETRY, FailureKind.STORAGE, Stage.SAVED_CONNECTION,
-                    -1, "Legacy Garmin tokens could not be discarded", false);
+        SavedSession saved = tokens.savedSession();
+        if (saved.legacyCredentials && !saved.hasRenewal()) {
+            TokenWrite discarded = tokens.discardLegacySession();
+            if (discarded != TokenWrite.SAVED) {
+                return report(discarded == TokenWrite.SUPERSEDED
+                                ? SignInResult.INVALID : SignInResult.RETRY,
+                        FailureKind.STORAGE, Stage.SAVED_CONNECTION, -1,
+                        discarded == TokenWrite.SUPERSEDED ? "The Garmin connection changed"
+                                : "Legacy Garmin tokens could not be discarded", false);
+            }
+            saved = tokens.savedSession();
         }
         if (!hasText(username) || !hasText(password)) {
             return report(SignInResult.INVALID, FailureKind.INVALID_CREDENTIALS, Stage.INPUT,
                     -1, "Garmin username and password are required", false);
         }
-        if (!forceCredentials && hasValidAccessToken(0)) {
+        if (!forceCredentials && hasValidAccessToken(saved, 0)) {
             tokens.scheduleRefresh();
             return report(SignInResult.SUCCESS, FailureKind.NONE, Stage.SAVED_ACCESS_TOKEN,
                     -1, "A saved Garmin access token is still valid", false);
@@ -220,7 +247,7 @@ final class GarminAuthenticator {
             }
 
             currentStage = Stage.DI_EXCHANGE;
-            RenewalAttempt exchange = exchangeServiceTicketDetailed(ticket, false);
+            RenewalAttempt exchange = exchangeServiceTicketDetailed(ticket);
             if (exchange.result == RenewalResult.SUCCESS) {
                 return report(SignInResult.SUCCESS, FailureKind.NONE, Stage.DI_EXCHANGE,
                         exchange.httpStatus, usedMfa
@@ -244,20 +271,24 @@ final class GarminAuthenticator {
         }
     }
 
-    RenewalResult renewInBackground() { return renewDetailed(true).result; }
-
-    String accessToken() {
-        if (hasValidAccessToken(60)) return tokens.accessToken();
-        return renewDetailed(false).result == RenewalResult.SUCCESS ? tokens.accessToken() : null;
+    RenewalResult renewInBackground() {
+        return renewDetailed(tokens.savedSession(), Persistence.BACKGROUND).result;
     }
 
-    private RenewalAttempt renewDetailed(boolean tokensOnly) {
-        if (hasDiRenewal()) return refreshDiDetailed(tokensOnly);
+    String accessToken() {
+        SavedSession saved = tokens.savedSession();
+        if (hasValidAccessToken(saved, 60)) return saved.accessToken;
+        return renewDetailed(saved, Persistence.FOREGROUND).result == RenewalResult.SUCCESS
+                ? tokens.savedSession().accessToken : null;
+    }
+
+    private RenewalAttempt renewDetailed(SavedSession saved, Persistence persistence) {
+        if (saved.hasRenewal()) return refreshDiDetailed(saved, persistence);
         return new RenewalAttempt(RenewalResult.INVALID, FailureKind.PROTOCOL, -1,
                 "No saved Garmin DI renewal credentials are available");
     }
 
-    private RenewalAttempt exchangeServiceTicketDetailed(String ticket, boolean tokensOnly) {
+    private RenewalAttempt exchangeServiceTicketDetailed(String ticket) {
         GarminHttpClient.Response lastResponse = null;
         try {
             for (String clientId : DI_CLIENT_IDS) {
@@ -274,17 +305,9 @@ final class GarminAuthenticator {
                     JSONObject json = new JSONObject(response.body);
                     String access = json.optString("access_token", "");
                     String refresh = json.optString("refresh_token", "");
-                    if (!hasText(access) || !hasText(refresh)) {
-                        return new RenewalAttempt(RenewalResult.INVALID, FailureKind.PROTOCOL,
-                                response.code, "Garmin's DI response did not contain both tokens");
-                    }
-                    long expiry = clock.epochSeconds() + json.optLong("expires_in", 3600);
-                    if (tokens.storeDi(access, expiry, refresh, clientId, tokensOnly)) {
-                        return new RenewalAttempt(RenewalResult.SUCCESS, FailureKind.NONE,
-                                response.code, "Garmin DI token exchange succeeded");
-                    }
-                    return new RenewalAttempt(RenewalResult.RETRY, FailureKind.STORAGE,
-                            response.code, "Garmin tokens could not be saved");
+                    DiTokenSet replacement = DiTokenSet.fromResponse(access, clock.epochSeconds(),
+                            json.optLong("expires_in", 3600), refresh, clientId);
+                    return persist(replacement, Persistence.FOREGROUND, response.code);
                 }
                 if (temporary(response.code)) return renewalFailure(Stage.DI_EXCHANGE, response);
             }
@@ -299,30 +322,22 @@ final class GarminAuthenticator {
         }
     }
 
-    private RenewalAttempt refreshDiDetailed(boolean tokensOnly) {
+    private RenewalAttempt refreshDiDetailed(SavedSession saved, Persistence persistence) {
         try {
             Map<String, String> form = new HashMap<>();
             form.put("grant_type", "refresh_token");
-            form.put("client_id", tokens.diClientId());
-            form.put("refresh_token", tokens.diRefreshToken());
+            form.put("client_id", saved.clientId);
+            form.put("refresh_token", saved.refreshToken);
             GarminHttpClient.Response response = http.execute("POST", DI_TOKEN_URL,
-                    null, form, diHeaders(tokens.diClientId()), true);
+                    null, form, diHeaders(saved.clientId), true);
             trace(Stage.DI_EXCHANGE, response);
             if (response.code != 200) return renewalFailure(Stage.DI_EXCHANGE, response);
             JSONObject json = new JSONObject(response.body);
             String access = json.optString("access_token", "");
-            String refresh = json.optString("refresh_token", tokens.diRefreshToken());
-            if (!hasText(access) || !hasText(refresh)) {
-                return new RenewalAttempt(RenewalResult.INVALID, FailureKind.PROTOCOL,
-                        response.code, "Garmin's DI refresh response was incomplete");
-            }
-            long expiry = clock.epochSeconds() + json.optLong("expires_in", 3600);
-            if (tokens.storeDi(access, expiry, refresh, tokens.diClientId(), tokensOnly)) {
-                return new RenewalAttempt(RenewalResult.SUCCESS, FailureKind.NONE,
-                        response.code, "Garmin DI token refresh succeeded");
-            }
-            return new RenewalAttempt(RenewalResult.RETRY, FailureKind.STORAGE,
-                    response.code, "Garmin tokens could not be saved");
+            String refresh = json.optString("refresh_token", saved.refreshToken);
+            DiTokenSet replacement = DiTokenSet.fromResponse(access, clock.epochSeconds(),
+                    json.optLong("expires_in", 3600), refresh, saved.clientId);
+            return persist(replacement, persistence, response.code);
         } catch (Exception exception) {
             return new RenewalAttempt(RenewalResult.RETRY,
                     exception instanceof IOException ? FailureKind.NETWORK : FailureKind.PROTOCOL,
@@ -366,18 +381,26 @@ final class GarminAuthenticator {
         return result.toString();
     }
 
-    private boolean hasValidAccessToken(long safetySeconds) {
-        return hasText(tokens.accessToken())
-                && tokens.accessExpiry() > clock.epochSeconds() + safetySeconds;
+    private boolean hasValidAccessToken(SavedSession saved, long safetySeconds) {
+        return hasText(saved.accessToken) && saved.accessExpiry > clock.epochSeconds() + safetySeconds;
     }
 
-    private boolean hasLegacySession() {
-        return !hasDiRenewal()
-                && (hasText(tokens.oauth1Token()) || hasText(tokens.oauth1Secret()));
-    }
-
-    private boolean hasDiRenewal() {
-        return hasText(tokens.diRefreshToken()) && hasText(tokens.diClientId());
+    private RenewalAttempt persist(DiTokenSet replacement, Persistence persistence, int status) {
+        if (replacement == null) {
+            return new RenewalAttempt(RenewalResult.INVALID, FailureKind.PROTOCOL, status,
+                    "Garmin's DI response contained incomplete or invalid tokens");
+        }
+        TokenWrite written = tokens.storeDi(replacement, persistence);
+        if (written == TokenWrite.SAVED) {
+            return new RenewalAttempt(RenewalResult.SUCCESS, FailureKind.NONE, status,
+                    "Garmin DI tokens saved");
+        }
+        if (written == TokenWrite.SUPERSEDED) {
+            return new RenewalAttempt(RenewalResult.SUPERSEDED, FailureKind.STORAGE, status,
+                    "The Garmin connection changed");
+        }
+        return new RenewalAttempt(RenewalResult.RETRY, FailureKind.STORAGE, status,
+                "Garmin tokens could not be saved");
     }
 
     private static boolean temporary(int code) { return code == 408 || code == 429 || code >= 500; }

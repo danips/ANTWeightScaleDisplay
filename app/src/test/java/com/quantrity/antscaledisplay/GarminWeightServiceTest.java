@@ -104,16 +104,16 @@ public class GarminWeightServiceTest {
 
     private static GarminAuthenticator.TokenStore validTokens() {
         return new GarminAuthenticator.TokenStore() {
-            @Override public String accessToken() { return "access"; }
-            @Override public long accessExpiry() { return Long.MAX_VALUE; }
-            @Override public String oauth1Token() { return null; }
-            @Override public String oauth1Secret() { return null; }
-            @Override public String diRefreshToken() { return null; }
-            @Override public String diClientId() { return null; }
-            @Override public boolean discardLegacySession() { return true; }
-            @Override public boolean storeDi(String access, long expiry, String refresh,
-                                             String clientId, boolean tokensOnly) {
-                return true;
+            @Override public GarminAuthenticator.SavedSession savedSession() {
+                return new GarminAuthenticator.SavedSession("access", Long.MAX_VALUE,
+                        null, null, false);
+            }
+            @Override public GarminAuthenticator.TokenWrite discardLegacySession() {
+                return GarminAuthenticator.TokenWrite.SAVED;
+            }
+            @Override public GarminAuthenticator.TokenWrite storeDi(DiTokenSet replacement,
+                                                                     GarminAuthenticator.Persistence mode) {
+                return GarminAuthenticator.TokenWrite.SAVED;
             }
             @Override public void scheduleRefresh() {}
         };

@@ -98,9 +98,9 @@ public class MainActivity extends AppCompatActivity
                         closeEditWeightFragment(null, null, null,
                                 ((EditWeightFragment) current_fragment).edit, false);
                     } else if (current_fragment instanceof EditUserFragment) {
-                        closeEditUserFragment(null);
+                        closeEditUserFragment(null, null);
                     } else if (current_fragment instanceof EditGoalFragment) {
-                        closeEditGoalFragment(null);
+                        closeEditGoalFragment(null, null);
                     } else if (!(current_fragment instanceof WeightFragment)) {
                         navigate(NavigationDestination.WEIGHT);
                     } else {
@@ -148,15 +148,15 @@ public class MainActivity extends AppCompatActivity
         setTitle(getString(R.string.lateral_menu_option_users));
     }
 
-    public void closeEditUserFragment(User user) {
+    public void closeEditUserFragment(User user, User original) {
         dismissKeyboard();
         if (user == null) {
             navigate(NavigationDestination.USERS);
             return;
         }
-        state.saveUser(user, result -> {
+        state.saveUser(user, original, result -> {
             if (handleMutationFailure(result)) return;
-            GarminTokenRefreshScheduler.schedule(this, user);
+            GarminTokenRefreshScheduler.schedule(this, state.findUser(user.uuid));
             navigate(NavigationDestination.USERS);
         });
     }
@@ -215,13 +215,13 @@ public class MainActivity extends AppCompatActivity
         setTitle(getString(R.string.lateral_menu_option_goals));
     }
 
-    public void closeEditGoalFragment(Goal goal) {
+    public void closeEditGoalFragment(Goal goal, Goal original) {
         dismissKeyboard();
         if (goal == null) {
             navigate(NavigationDestination.GOALS);
             return;
         }
-        state.saveGoal(goal, result -> {
+        state.saveGoal(goal, original, result -> {
             if (!handleMutationFailure(result)) navigate(NavigationDestination.GOALS);
         });
     }

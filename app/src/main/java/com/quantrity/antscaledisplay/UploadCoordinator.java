@@ -36,7 +36,7 @@ final class UploadCoordinator {
                 File fitFile = fitFileFactory.create(
                         new File(context.getFilesDir(), "weight.fit"), weight);
                 GarminForegroundSession garmin = new GarminForegroundSession(user,
-                        AppRepository.get(context).usersSnapshot(), context, mfaCodeProvider);
+                        context, mfaCodeProvider);
                 GarminAuthenticator.SignInReport signIn = garmin.signInDetailed();
                 if (signIn.isSuccess()) {
                     garminError = garmin.upload(fitFile);

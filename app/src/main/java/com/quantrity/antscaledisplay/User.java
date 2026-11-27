@@ -10,6 +10,7 @@ import org.json.JSONObject;
 import java.io.Serializable;
 import java.util.Calendar;
 import java.util.Locale;
+import java.util.Objects;
 
 public class User {
     public enum MassUnit implements Serializable {
@@ -72,16 +73,53 @@ public class User {
         copy.show_fat_mass = show_fat_mass;
         copy.gc_user = gc_user;
         copy.gc_pass = gc_pass;
-        copy.garminOauth1Token = garminOauth1Token;
-        copy.garminOauth1TokenSecret = garminOauth1TokenSecret;
-        copy.garminOauth1MfaToken = garminOauth1MfaToken;
-        copy.garminOauth1MfaExpirationTimestamp = garminOauth1MfaExpirationTimestamp;
-        copy.garminOauth2Token = garminOauth2Token;
-        copy.garminOauth2ExpiryTimestamp = garminOauth2ExpiryTimestamp;
-        copy.garminDiRefreshToken = garminDiRefreshToken;
-        copy.garminDiClientId = garminDiClientId;
+        copy.copyGarminTokensFrom(this);
         copy.email_to = email_to;
         return copy;
+    }
+
+    boolean hasSameProfile(User other) {
+        return Objects.equals(uuid, other.uuid) && Objects.equals(name, other.name)
+                && isMale == other.isMale && birthdate == other.birthdate
+                && height_cm == other.height_cm && height_ft == other.height_ft
+                && height_in == other.height_in && activity_level == other.activity_level
+                && isLifetimeAthlete == other.isLifetimeAthlete && usesCm == other.usesCm
+                && mass_unit == other.mass_unit && autoupload == other.autoupload
+                && show_fat_mass == other.show_fat_mass && Objects.equals(email_to, other.email_to)
+                && hasSameGarminLogin(other);
+    }
+
+    boolean hasSameGarminLogin(User other) {
+        return Objects.equals(gc_user, other.gc_user) && Objects.equals(gc_pass, other.gc_pass);
+    }
+
+    boolean hasSameGarminTokens(User other) {
+        return Objects.equals(garminOauth1Token, other.garminOauth1Token)
+                && Objects.equals(garminOauth1TokenSecret, other.garminOauth1TokenSecret)
+                && Objects.equals(garminOauth1MfaToken, other.garminOauth1MfaToken)
+                && garminOauth1MfaExpirationTimestamp == other.garminOauth1MfaExpirationTimestamp
+                && Objects.equals(garminOauth2Token, other.garminOauth2Token)
+                && garminOauth2ExpiryTimestamp == other.garminOauth2ExpiryTimestamp
+                && Objects.equals(garminDiRefreshToken, other.garminDiRefreshToken)
+                && Objects.equals(garminDiClientId, other.garminDiClientId);
+    }
+
+    void clearLegacyGarminTokens() {
+        garminOauth1Token = null;
+        garminOauth1TokenSecret = null;
+        garminOauth1MfaToken = null;
+        garminOauth1MfaExpirationTimestamp = -1;
+    }
+
+    void copyGarminTokensFrom(User source) {
+        garminOauth1Token = source.garminOauth1Token;
+        garminOauth1TokenSecret = source.garminOauth1TokenSecret;
+        garminOauth1MfaToken = source.garminOauth1MfaToken;
+        garminOauth1MfaExpirationTimestamp = source.garminOauth1MfaExpirationTimestamp;
+        garminOauth2Token = source.garminOauth2Token;
+        garminOauth2ExpiryTimestamp = source.garminOauth2ExpiryTimestamp;
+        garminDiRefreshToken = source.garminDiRefreshToken;
+        garminDiClientId = source.garminDiClientId;
     }
 
     static int calcAgeNow(long time_in_millis) {

@@ -13,12 +13,12 @@ interface AppHost {
     }
 
     void openEditUserFragment(User user);
-    void closeEditUserFragment(User user);
+    void closeEditUserFragment(User user, User original);
     void openEditWeightFragment(Weight weight, User user, boolean edit);
     void closeEditWeightFragment(Weight weight, Weight original, User user,
                                  boolean edit, boolean change);
     void openEditGoalFragment(Goal goal);
-    void closeEditGoalFragment(Goal goal);
+    void closeEditGoalFragment(Goal goal, Goal original);
     Spinner addUsersSpinner(Menu menu, AdapterView.OnItemSelectedListener listener);
     boolean handleMutationFailure(RepositoryResult<Void> result);
     void showMessage(String message);

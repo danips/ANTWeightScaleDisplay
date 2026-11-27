@@ -281,7 +281,7 @@ public class HistoryFragment extends Fragment implements MenuProvider,
     private void downloadGarminHistory() {
         if (historyDownload == null || historyDownload.isRunning()) return;
         User user = state.selectedUser();
-        historyDownload.start(user, state.users(), state.selectedWeights());
+        historyDownload.start(user, state.selectedWeights());
     }
 
     @Override

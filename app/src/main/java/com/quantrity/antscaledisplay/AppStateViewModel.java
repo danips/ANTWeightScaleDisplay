@@ -131,7 +131,7 @@ public final class AppStateViewModel extends AndroidViewModel {
         return repository.findWeight(uuid, date);
     }
 
-    Goal findGoal(String uuid, long startDate, String type) {
+    Goal findGoal(String uuid, long startDate, Metric type) {
         return repository.findGoal(uuid, startDate, type);
     }
 
@@ -145,16 +145,16 @@ public final class AppStateViewModel extends AndroidViewModel {
         }
     }
 
-    void saveUser(User user, AppRepository.MutationCallback callback) {
-        repository.upsertUser(user, onMainThread(callback));
+    void saveUser(User user, User original, AppRepository.MutationCallback callback) {
+        repository.upsertUser(user, original, onMainThread(callback));
     }
 
     void saveWeight(Weight weight, Weight original, AppRepository.MutationCallback callback) {
         repository.upsertWeight(weight, original, onMainThread(callback));
     }
 
-    void saveGoal(Goal goal, AppRepository.MutationCallback callback) {
-        repository.upsertGoal(goal, onMainThread(callback));
+    void saveGoal(Goal goal, Goal original, AppRepository.MutationCallback callback) {
+        repository.upsertGoal(goal, original, onMainThread(callback));
     }
 
     void mergeGarminHistory(String userUuid, List<Weight> candidates,

@@ -55,6 +55,7 @@ public class EditUserFragment extends Fragment implements MenuProvider {
 
     //Data fields
     private User the_user;
+    private String newUserUuid;
     private AppStateViewModel state;
     private boolean needs_to_sync;
     private boolean modelReady;
@@ -80,7 +81,7 @@ public class EditUserFragment extends Fragment implements MenuProvider {
     private ExecutorService garmin_test_executor;
     private Future<?> garmin_test_task;
     private SecurityProviderCoordinator.Request garmin_provider_request;
-    private GarminCredentialTester.VerifiedTokens tested_garmin_tokens;
+    private DiTokenSet tested_garmin_tokens;
     private String tested_garmin_user;
     private String tested_garmin_password;
 
@@ -204,32 +205,14 @@ public class EditUserFragment extends Fragment implements MenuProvider {
         tmp.show_fat_mass = cb_show_fat_mass.isChecked();
 
         if (the_user == null) {
-            tmp.uuid = UUID.randomUUID().toString();
-            applyTestedGarminConnection(tmp, true);
-            return tmp;
+            if (newUserUuid == null) newUserUuid = UUID.randomUUID().toString();
+            tmp.uuid = newUserUuid;
+        } else {
+            tmp.uuid = the_user.uuid;
+            tmp.copyGarminTokensFrom(the_user);
         }
-
-        boolean garminCredentialsChanged = !Objects.equals(the_user.gc_user, tmp.gc_user)
-                || !Objects.equals(the_user.gc_pass, tmp.gc_pass);
-
-        the_user.name = tmp.name;
-        the_user.isMale = tmp.isMale;
-        the_user.birthdate = tmp.birthdate;
-        the_user.age = tmp.age;
-        the_user.usesCm = tmp.usesCm;
-        the_user.mass_unit = tmp.mass_unit;
-        the_user.height_cm = tmp.height_cm;
-        the_user.height_ft = tmp.height_ft;
-        the_user.height_in = tmp.height_in;
-        the_user.activity_level = tmp.activity_level;
-        the_user.isLifetimeAthlete = tmp.isLifetimeAthlete;
-        the_user.gc_user = tmp.gc_user;
-        the_user.gc_pass = tmp.gc_pass;
-        applyTestedGarminConnection(the_user, garminCredentialsChanged);
-        the_user.email_to = tmp.email_to;
-        the_user.autoupload = tmp.autoupload;
-        the_user.show_fat_mass = tmp.show_fat_mass;
-        return the_user;
+        applyTestedGarminConnection(tmp, the_user == null || !tmp.hasSameGarminLogin(the_user));
+        return tmp;
     }
 
 
@@ -407,6 +390,10 @@ public class EditUserFragment extends Fragment implements MenuProvider {
             }
             if (modelReady) return;
             the_user = requestedUserUuid == null ? null : state.findUser(requestedUserUuid);
+            if (requestedUserUuid != null && the_user == null) {
+                AppHost.from(this).closeEditUserFragment(null, null);
+                return;
+            }
             modelReady = true;
             binding.getRoot().setVisibility(View.VISIBLE);
             if (needs_to_sync && binding != null) {
@@ -432,7 +419,7 @@ public class EditUserFragment extends Fragment implements MenuProvider {
         Toast.makeText(getActivity(), R.string.history_fragment_action_database_restore_ok,
                 Toast.LENGTH_LONG).show();
         getActivity().invalidateOptionsMenu();
-        AppHost.from(this).closeEditUserFragment(null);
+        AppHost.from(this).closeEditUserFragment(null, null);
     }
 
     @Override public void onDestroyView() {
@@ -592,10 +579,7 @@ public class EditUserFragment extends Fragment implements MenuProvider {
     }
 
     private static void clearGarminConnection(User user) {
-        user.garminOauth1Token = null;
-        user.garminOauth1TokenSecret = null;
-        user.garminOauth1MfaToken = null;
-        user.garminOauth1MfaExpirationTimestamp = -1;
+        user.clearLegacyGarminTokens();
         user.garminOauth2Token = null;
         user.garminOauth2ExpiryTimestamp = -1;
         user.garminDiRefreshToken = null;
@@ -629,12 +613,12 @@ public class EditUserFragment extends Fragment implements MenuProvider {
         int itemId = menuItem.getItemId();
         if (itemId == R.id.action_edituser_cancel) {
             if (getActivity() != null)
-                AppHost.from(this).closeEditUserFragment(null);
+                AppHost.from(this).closeEditUserFragment(null, null);
             return true;
         } else if (itemId == R.id.action_edituser_done) {
             User user;
             if (((user = checkValues()) != null) && (getActivity() != null)) {
-                AppHost.from(this).closeEditUserFragment(user);
+                AppHost.from(this).closeEditUserFragment(user, the_user);
             }
             return true;
         } else if (itemId == R.id.action_database_restore) {

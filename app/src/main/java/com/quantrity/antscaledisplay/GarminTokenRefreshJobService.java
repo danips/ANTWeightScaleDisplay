@@ -4,7 +4,7 @@ import android.app.job.JobParameters;
 import android.app.job.JobService;
 import android.util.Log;
 
-import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -69,32 +69,32 @@ public class GarminTokenRefreshJobService extends JobService {
                 finish(job, true);
                 return;
             }
-            RepositoryResult<java.util.List<User>> loaded =
+            RepositoryResult<List<User>> loaded =
                     AppRepository.get(getApplicationContext()).loadUsers();
             if (!loaded.isSuccess()) {
                 finish(job, true);
                 return;
             }
-            ArrayList<User> users = new ArrayList<>(loaded.value);
-            User user = findUser(users, userUuid);
+            User user = findUser(loaded.value, userUuid);
             if (!GarminTokenRefreshScheduler.hasRenewalCredentials(user)) {
                 // The user or their Garmin connection was removed while this job was pending.
                 finish(job, false);
                 return;
             }
 
+            GarminTokenStore store = new GarminTokenStore(getApplicationContext(), user);
             GarminAuthenticator authenticator = new GarminAuthenticator(
-                    new GarminHttpClient(),
-                    new GarminTokenStore(getApplicationContext(), user, users),
-                    () -> null);
+                    new GarminHttpClient(), store, () -> null);
             GarminAuthenticator.RenewalResult result = authenticator.renewInBackground();
             if (result == GarminAuthenticator.RenewalResult.SUCCESS) {
-                replaceWithNextRefresh(job, user, userUuid);
+                replaceWithNextRefresh(job, store);
             } else if (result == GarminAuthenticator.RenewalResult.RETRY) {
                 Log.w(TAG, "Temporary Garmin token refresh failure for user " + userUuid);
                 finish(job, true);
-            } else {
+            } else if (result == GarminAuthenticator.RenewalResult.INVALID) {
                 Log.w(TAG, "Garmin renewal credentials were rejected for user " + userUuid);
+                finish(job, false);
+            } else {
                 finish(job, false);
             }
         } catch (RuntimeException exception) {
@@ -105,7 +105,7 @@ public class GarminTokenRefreshJobService extends JobService {
         }
     }
 
-    private void replaceWithNextRefresh(RunningJob job, User user, String userUuid) {
+    private void replaceWithNextRefresh(RunningJob job, GarminTokenStore store) {
         synchronized (job) {
             if (job.stopped || job.finished) return;
             // Scheduling the same ID stops this running job, so claim completion first. The
@@ -113,18 +113,14 @@ public class GarminTokenRefreshJobService extends JobService {
             job.finished = true;
         }
 
-        boolean scheduled = false;
-        try {
-            scheduled = GarminTokenRefreshScheduler.schedule(getApplicationContext(), user);
-        } catch (RuntimeException exception) {
-            Log.e(TAG, "Could not schedule the next token refresh for user " + userUuid,
-                    exception);
+        RepositoryResult<Boolean> scheduled = store.scheduleCurrentRefresh();
+        if (scheduled.isSuccess() && scheduled.value) return;
+        if (!scheduled.isSuccess()) {
+            Log.e(TAG, "Could not schedule the next token refresh", scheduled.error);
         }
-        if (scheduled) return;
 
-        Log.e(TAG, "Could not schedule the next token refresh for user " + userUuid);
         synchronized (job) {
-            if (!job.stopped) jobFinished(job.parameters, true);
+            if (!job.stopped) jobFinished(job.parameters, !scheduled.isSuccess());
         }
     }
 
@@ -137,7 +133,7 @@ public class GarminTokenRefreshJobService extends JobService {
         }
     }
 
-    private static User findUser(ArrayList<User> users, String uuid) {
+    private static User findUser(List<User> users, String uuid) {
         for (User user : users) {
             if (uuid.equals(user.uuid)) return user;
         }

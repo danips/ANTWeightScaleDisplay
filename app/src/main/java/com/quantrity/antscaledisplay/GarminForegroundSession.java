@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 
 import java.io.File;
-import java.util.ArrayList;
 
 /** Composes interactive authentication and weight operations for one foreground workflow. */
 final class GarminForegroundSession {
@@ -12,16 +11,17 @@ final class GarminForegroundSession {
     private final GarminAuthenticator authenticator;
     private final GarminWeightService weightService;
 
-    GarminForegroundSession(User user, ArrayList<User> users, Activity activity) {
-        this(user, users, activity, new DialogMfaCodeProvider(activity));
+    GarminForegroundSession(User user, Activity activity) {
+        this(user, activity, new DialogMfaCodeProvider(activity));
     }
 
-    GarminForegroundSession(User user, ArrayList<User> users, Context context,
+    GarminForegroundSession(User user, Context context,
                             MfaCodeProvider mfaCodeProvider) {
-        this.user = user;
+        User latest = user == null ? null : AppRepository.get(context).findUser(user.uuid);
+        this.user = latest != null && latest.hasSameGarminLogin(user) ? latest : null;
         GarminHttpClient http = new GarminHttpClient();
         GarminTokenStore tokenStore = new GarminTokenStore(
-                context.getApplicationContext(), user, users);
+                context.getApplicationContext(), this.user);
         authenticator = new GarminAuthenticator(
                 http, tokenStore, mfaCodeProvider);
         weightService = new GarminWeightService(http, authenticator);

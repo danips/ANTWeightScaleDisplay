@@ -97,7 +97,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
         return bitmap;
     }
 
-    synchronized boolean start(User user, ArrayList<User> users, List<Weight> existing) {
+    synchronized boolean start(User user, List<Weight> existing) {
         if (closed || running || user == null) return false;
         Activity activity = activityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
@@ -108,7 +108,7 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
         ArrayList<Weight> historySnapshot = new ArrayList<>(existing);
         providerRequest = securityProvider.request(new SecurityProviderCoordinator.Callback() {
             @Override public void onReady() {
-                beginDownload(user, users, historySnapshot);
+                beginDownload(user, historySnapshot);
             }
 
             @Override public void onUnavailable() {
@@ -118,11 +118,10 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
         return true;
     }
 
-    private synchronized void beginDownload(User user, ArrayList<User> users,
-                                            ArrayList<Weight> existing) {
+    private synchronized void beginDownload(User user, ArrayList<Weight> existing) {
         if (closed || !running) return;
         providerRequest = null;
-        task = executor.submit(() -> download(user, users, existing));
+        task = executor.submit(() -> download(user, existing));
     }
 
     boolean isRunning() {
@@ -148,14 +147,14 @@ final class GarminHistoryDownloadCoordinator implements DefaultLifecycleObserver
         cancelNotification();
     }
 
-    private void download(User user, ArrayList<User> users, ArrayList<Weight> existing) {
+    private void download(User user, ArrayList<Weight> existing) {
         try {
             Activity activity = activityRef.get();
             if (closed || activity == null || activity.isFinishing() || activity.isDestroyed()) {
                 running = false;
                 return;
             }
-            GarminForegroundSession garmin = new GarminForegroundSession(user, users, activity);
+            GarminForegroundSession garmin = new GarminForegroundSession(user, activity);
             GarminAuthenticator.SignInReport signIn = garmin.signInDetailed();
             if (!signIn.isSuccess()) {
                 if (!Thread.currentThread().isInterrupted()) {

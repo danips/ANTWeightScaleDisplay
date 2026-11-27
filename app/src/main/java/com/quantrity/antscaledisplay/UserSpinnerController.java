@@ -10,6 +10,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Spinner;
 
 import java.util.ArrayList;
+import java.util.Objects;
 
 /** The single setup and searchable-selection implementation for action-bar user spinners. */
 final class UserSpinnerController {
@@ -37,7 +38,14 @@ final class UserSpinnerController {
         spinner.setAdapter(adapter);
         if (users.size() == 1) item.setVisible(false);
         else {
-            spinner.setSelection(users.indexOf(state.selectedUser()), false);
+            User selected = state.selectedUser();
+            if (selected != null) {
+                for (int index = 0; index < users.size(); index++) {
+                    if (!Objects.equals(users.get(index).uuid, selected.uuid)) continue;
+                    spinner.setSelection(index, false);
+                    break;
+                }
+            }
             if (users.size() > SEARCH_THRESHOLD) enableSearch(spinner);
         }
         spinner.setOnItemSelectedListener(listener);

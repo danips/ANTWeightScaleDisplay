@@ -4,6 +4,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.Comparator;
+import java.util.Objects;
 
 public class Goal {
     String uuid;
@@ -19,6 +20,30 @@ public class Goal {
 
     public Goal(JSONObject obj) throws JSONException {
         deserializeFromObj(obj);
+    }
+
+    Goal copy() {
+        Goal copy = new Goal();
+        copy.uuid = uuid;
+        copy.start_date = start_date;
+        copy.end_date = end_date;
+        copy.start_value = start_value;
+        copy.end_value = end_value;
+        copy.type = type;
+        copy.color = color;
+        copy.show_fat_mass = show_fat_mass;
+        return copy;
+    }
+
+    boolean hasSameKey(Goal other) {
+        return start_date == other.start_date && type == other.type && Objects.equals(uuid, other.uuid);
+    }
+
+    boolean hasSameValues(Goal other) {
+        return hasSameKey(other) && end_date == other.end_date
+                && Double.compare(start_value, other.start_value) == 0
+                && Double.compare(end_value, other.end_value) == 0
+                && color == other.color && show_fat_mass == other.show_fat_mass;
     }
 
     private void deserializeFromObj(JSONObject obj) throws JSONException {

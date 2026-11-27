@@ -422,6 +422,23 @@ public class GarminAuthenticatorTest {
     }
 
     @Test
+    public void credentialTestsKeepTheirResultsIndependent() {
+        FakeTransport transport = new FakeTransport(
+                response(200, mobileSuccess("first-ticket")),
+                response(200, diResponse("first-access", "first-refresh", 3600)),
+                response(200, mobileSuccess("second-ticket")),
+                response(200, diResponse("second-access", "second-refresh", 3600)));
+        GarminCredentialTester tester = new GarminCredentialTester(
+                new GarminHttpClient(transport), () -> null, () -> NOW);
+
+        GarminCredentialTester.Attempt first = tester.test("first", "password");
+        GarminCredentialTester.Attempt second = tester.test("second", "password");
+
+        assertEquals("first-refresh", first.tokens.refreshToken);
+        assertEquals("second-refresh", second.tokens.refreshToken);
+    }
+
+    @Test
     public void backgroundRenewalPrefersSavedDiRefreshToken() {
         FakeTransport transport = new FakeTransport(
                 response(200, diResponse("renewed", "rotated", 7200)));
@@ -433,8 +450,38 @@ public class GarminAuthenticatorTest {
         assertEquals(GarminAuthenticator.RenewalResult.SUCCESS, result);
         assertEquals("renewed", tokens.accessToken);
         assertEquals("rotated", tokens.diRefreshToken);
-        assertTrue(tokens.lastSaveWasTokensOnly);
+        assertEquals(GarminAuthenticator.Persistence.BACKGROUND, tokens.persistence);
         assertTrue(body(transport.requests.get(0)).contains("grant_type=refresh_token"));
+    }
+
+    @Test
+    public void foregroundRenewalKeepsExistingRefreshTokenWhenOmitted() {
+        FakeTransport transport = new FakeTransport(
+                response(200, "{\"access_token\":\"renewed\",\"expires_in\":7200}"));
+        FakeTokenStore tokens = diRenewalTokens();
+
+        assertEquals("renewed", authenticator(transport, tokens, () -> null).accessToken());
+        assertEquals("di-refresh", tokens.diRefreshToken);
+        assertEquals(NOW + 7200, tokens.accessExpiry);
+        assertEquals(GarminAuthenticator.Persistence.FOREGROUND, tokens.persistence);
+    }
+
+    @Test
+    public void invalidLifetimeAndSupersededRenewalDoNotPublishTokens() {
+        FakeTokenStore tokens = diRenewalTokens();
+        FakeTransport badExpiry = new FakeTransport(
+                response(200, diResponse("invalid", "refresh", 0)));
+        assertEquals(GarminAuthenticator.RenewalResult.INVALID,
+                authenticator(badExpiry, tokens, () -> null).renewInBackground());
+        assertEquals(null, tokens.persistence);
+
+        tokens.tokenWrite = GarminAuthenticator.TokenWrite.SUPERSEDED;
+        FakeTransport superseded = new FakeTransport(
+                response(200, diResponse("late", "late-refresh", 7200)));
+        assertEquals(GarminAuthenticator.RenewalResult.SUPERSEDED,
+                authenticator(superseded, tokens, () -> null).renewInBackground());
+        assertEquals("di-refresh", tokens.diRefreshToken);
+        assertFalse(tokens.refreshScheduled);
     }
 
     @Test
@@ -519,37 +566,40 @@ public class GarminAuthenticatorTest {
         String oauth1Secret;
         String diRefreshToken;
         String diClientId;
-        boolean lastSaveWasTokensOnly;
+        GarminAuthenticator.Persistence persistence;
+        GarminAuthenticator.TokenWrite tokenWrite = GarminAuthenticator.TokenWrite.SAVED;
         boolean refreshScheduled;
         boolean legacySessionDiscarded;
         boolean discardLegacySucceeds = true;
 
-        @Override public String accessToken() { return accessToken; }
-        @Override public long accessExpiry() { return accessExpiry; }
-        @Override public String oauth1Token() { return oauth1Token; }
-        @Override public String oauth1Secret() { return oauth1Secret; }
-        @Override public String diRefreshToken() { return diRefreshToken; }
-        @Override public String diClientId() { return diClientId; }
-        @Override public boolean discardLegacySession() {
-            if (!discardLegacySucceeds) return false;
+        @Override public GarminAuthenticator.SavedSession savedSession() {
+            return new GarminAuthenticator.SavedSession(accessToken, accessExpiry, diRefreshToken,
+                    diClientId, oauth1Token != null || oauth1Secret != null);
+        }
+
+        @Override public GarminAuthenticator.TokenWrite discardLegacySession() {
+            if (!discardLegacySucceeds) return GarminAuthenticator.TokenWrite.FAILED;
             legacySessionDiscarded = true;
             oauth1Token = null;
             oauth1Secret = null;
             accessToken = null;
             accessExpiry = -1;
-            return true;
+            return GarminAuthenticator.TokenWrite.SAVED;
         }
-        @Override public boolean storeDi(String access, long expiry, String refresh,
-                                         String clientId, boolean tokensOnly) {
-            accessToken = access;
-            accessExpiry = expiry;
-            diRefreshToken = refresh;
-            diClientId = clientId;
+
+        @Override public GarminAuthenticator.TokenWrite storeDi(DiTokenSet replacement,
+                                                                 GarminAuthenticator.Persistence mode) {
+            if (tokenWrite != GarminAuthenticator.TokenWrite.SAVED) return tokenWrite;
+            accessToken = replacement.accessToken;
+            accessExpiry = replacement.accessExpiry;
+            diRefreshToken = replacement.refreshToken;
+            diClientId = replacement.clientId;
             oauth1Token = null;
             oauth1Secret = null;
-            lastSaveWasTokensOnly = tokensOnly;
-            return true;
+            persistence = mode;
+            return GarminAuthenticator.TokenWrite.SAVED;
         }
+
         @Override public void scheduleRefresh() { refreshScheduled = true; }
     }
 }

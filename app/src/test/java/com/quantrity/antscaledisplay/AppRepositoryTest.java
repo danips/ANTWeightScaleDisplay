@@ -2,6 +2,7 @@ package com.quantrity.antscaledisplay;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -23,6 +24,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -239,38 +241,170 @@ public class AppRepositoryTest {
         JSONArray fixture = new JSONArray(FixtureLoader.load("users.json"));
         User original = new User(fixture.getJSONObject(0));
         assertTrue(repository.saveUsersSynchronously(Arrays.asList(original)).isSuccess());
+        assertTrue(repository.reloadState().isSuccess());
 
         User editedProfile = new User(fixture.getJSONObject(0));
         editedProfile.name = "Edited profile";
-        User renewedTokens = new User(fixture.getJSONObject(0));
-        renewedTokens.garminOauth2Token = "renewed-oauth2";
-        renewedTokens.garminOauth2ExpiryTimestamp += 10_000;
-        renewedTokens.garminDiRefreshToken = "rotated-refresh";
-        clearLegacyGarminTokens(renewedTokens);
+        DiTokenSet renewedTokens = DiTokenSet.fromResponse("renewed-oauth2",
+                original.garminOauth2ExpiryTimestamp, 10_000, "rotated-refresh", "client");
 
         ExecutorService callers = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         Future<RepositoryResult<Void>> profileResult = callers.submit(() -> {
             start.await();
-            return repository.saveUsersSynchronously(Arrays.asList(editedProfile));
+            return upsertUserAndWait(editedProfile, original);
         });
-        Future<RepositoryResult<Void>> tokenResult = callers.submit(() -> {
+        Future<RepositoryResult<User>> tokenResult = callers.submit(() -> {
             start.await();
-            return repository.updateGarminTokensSynchronously(renewedTokens);
+            return repository.storeGarminTokensSynchronously(original, renewedTokens);
         });
         start.countDown();
 
-        assertTrue(profileResult.get().isSuccess());
-        assertTrue(tokenResult.get().isSuccess());
-        callers.shutdownNow();
+        try {
+            assertTrue(profileResult.get(5, TimeUnit.SECONDS).isSuccess());
+            assertNotNull(tokenResult.get(5, TimeUnit.SECONDS).value);
+        } finally {
+            callers.shutdownNow();
+        }
 
         User stored = repository.loadUsers().value.get(0);
         assertEquals("Edited profile", stored.name);
         assertNull(stored.garminOauth1Token);
         assertNull(stored.garminOauth1TokenSecret);
         assertEquals("renewed-oauth2", stored.garminOauth2Token);
-        assertEquals(renewedTokens.garminOauth2ExpiryTimestamp, stored.garminOauth2ExpiryTimestamp);
+        assertEquals(renewedTokens.accessExpiry, stored.garminOauth2ExpiryTimestamp);
         assertEquals("rotated-refresh", stored.garminDiRefreshToken);
+    }
+
+    @Test
+    public void failedEditorSavesLeaveCommittedRecordsAndSnapshotsIntact() throws Exception {
+        writeFixture("users", "users.json");
+        writeFixture("history", "history.json");
+        writeFixture("goals", "goals.json");
+        assertTrue(repository.reloadState().isSuccess());
+        User original = repository.usersSnapshot().get(0);
+        Goal originalGoal = repository.goalsSnapshot().get(0);
+        Weight originalWeight = repository.weightsSnapshot().get(0);
+        User userDraft = repository.findUser(original.uuid);
+        Goal goalDraft = repository.findGoal(originalGoal.uuid, originalGoal.start_date, originalGoal.type);
+        userDraft.name = "Unsaved profile";
+        goalDraft.start_value += 10;
+        repository.findWeight(originalWeight.uuid, originalWeight.date).weight += 10;
+        blockWrites("users");
+        blockWrites("goals");
+        try {
+            assertFalse(upsertUserAndWait(userDraft, original).isSuccess());
+            assertFalse(upsertGoalAndWait(goalDraft, originalGoal).isSuccess());
+        } finally {
+            unblockWrites("users");
+            unblockWrites("goals");
+        }
+        assertEquals(original.name, repository.findUser(original.uuid).name);
+        assertTrue(originalGoal.hasSameValues(repository.findGoal(
+                originalGoal.uuid, originalGoal.start_date, originalGoal.type)));
+        assertTrue(originalWeight.equals(repository.findWeight(originalWeight.uuid, originalWeight.date)));
+        assertEquals(FixtureLoader.load("users.json"), readFile("users"));
+        assertEquals(FixtureLoader.load("goals.json"), readFile("goals"));
+    }
+
+    @Test
+    public void editorWritesCaptureInputsBeforeQueueingAndRejectStaleGoals() throws Exception {
+        writeFixture("users", "users.json");
+        writeFixture("goals", "goals.json");
+        assertTrue(repository.reloadState().isSuccess());
+        Goal originalGoal = repository.goalsSnapshot().get(0);
+        User originalUser = repository.findUser(originalGoal.uuid);
+        User userDraft = originalUser.copy();
+        userDraft.name = "Queued profile edit";
+        Goal goalDraft = originalGoal.copy();
+        goalDraft.start_date += 1_000;
+        long newStart = goalDraft.start_date;
+
+        CountDownLatch writerStarted = new CountDownLatch(1);
+        CountDownLatch unblockWriter = new CountDownLatch(1);
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<RepositoryResult<Boolean>> writer = caller.submit(() ->
+                    repository.withCurrentGarminConnection(originalUser, user -> {
+                        writerStarted.countDown();
+                        try {
+                            return unblockWriter.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException exception) {
+                            Thread.currentThread().interrupt();
+                            return false;
+                        }
+                    }));
+            assertTrue(writerStarted.await(5, TimeUnit.SECONDS));
+            CompletableFuture<RepositoryResult<Void>> userResult = new CompletableFuture<>();
+            CompletableFuture<RepositoryResult<Void>> goalResult = new CompletableFuture<>();
+            User queuedOriginalUser = originalUser.copy();
+            Goal queuedOriginalGoal = originalGoal.copy();
+            repository.upsertUser(userDraft, queuedOriginalUser, userResult::complete);
+            repository.upsertGoal(goalDraft, queuedOriginalGoal, goalResult::complete);
+            userDraft.name = "Caller changed profile after enqueue";
+            goalDraft.start_date += 1_000;
+            queuedOriginalUser.name = "Caller changed the original after enqueue";
+            queuedOriginalGoal.start_date -= 1_000;
+            unblockWriter.countDown();
+            assertEquals(Boolean.TRUE, writer.get(5, TimeUnit.SECONDS).value);
+            assertTrue(userResult.get(5, TimeUnit.SECONDS).isSuccess());
+            assertTrue(goalResult.get(5, TimeUnit.SECONDS).isSuccess());
+        } finally {
+            unblockWriter.countDown();
+            caller.shutdownNow();
+        }
+        assertEquals("Queued profile edit", repository.findUser(originalUser.uuid).name);
+        assertNull(repository.findGoal(originalGoal.uuid, originalGoal.start_date, originalGoal.type));
+        Goal committed = repository.findGoal(originalGoal.uuid, newStart, originalGoal.type);
+        assertEquals(newStart, committed.start_date);
+        assertFalse(upsertGoalAndWait(goalDraft, originalGoal).isSuccess());
+        assertFalse(upsertGoalAndWait(committed, null).isSuccess());
+        assertFalse(deleteGoalAndWait(originalGoal).isSuccess());
+        assertTrue(deleteGoalAndWait(committed).isSuccess());
+    }
+
+    @Test
+    public void delayedGarminRenewalCannotOverwriteReplacementOrRescheduleRemovedConnection()
+            throws Exception {
+        writeFixture("users", "users.json");
+        assertTrue(repository.reloadState().isSuccess());
+        User original = repository.usersSnapshot().get(0);
+        DiTokenSet late = DiTokenSet.fromResponse("late", 100, 100, "late-refresh", "client");
+        User newConnection = original.copy();
+        DiTokenSet.fromResponse("new", 100, 100, "new-refresh", "client").applyTo(newConnection);
+        assertTrue(upsertUserAndWait(newConnection, original).isSuccess());
+        assertSuperseded(repository.storeGarminTokensSynchronously(original, late));
+
+        User committed = repository.findUser(original.uuid);
+        assertEquals("new-refresh", committed.garminDiRefreshToken);
+        assertEquals(Boolean.TRUE, repository.withCurrentGarminConnection(committed, saved -> {
+            assertEquals("new-refresh", saved.garminDiRefreshToken);
+            return true;
+        }).value);
+        blockWrites("users");
+        try {
+            assertFalse(repository.storeGarminTokensSynchronously(committed, late).isSuccess());
+            assertEquals("new-refresh", repository.findUser(original.uuid).garminDiRefreshToken);
+        } finally {
+            unblockWrites("users");
+        }
+        User disconnected = committed.copy();
+        disconnected.gc_user = null;
+        disconnected.gc_pass = null;
+        disconnected.garminOauth2Token = null;
+        disconnected.garminOauth2ExpiryTimestamp = -1;
+        disconnected.garminDiRefreshToken = null;
+        disconnected.garminDiClientId = null;
+        assertTrue(upsertUserAndWait(disconnected, committed).isSuccess());
+        assertSuperseded(repository.storeGarminTokensSynchronously(committed, late));
+        assertEquals(Boolean.FALSE, repository.withCurrentGarminConnection(committed, ignored -> {
+            fail("A superseded connection must not change scheduling");
+            return true;
+        }).value);
+        assertTrue(repository.reloadState().isSuccess());
+        User stored = repository.findUser(original.uuid);
+        assertNull(stored.gc_user);
+        assertNull(stored.garminDiRefreshToken);
     }
 
     @Test
@@ -290,24 +424,19 @@ public class AppRepositoryTest {
         User original = new User(fixture.getJSONObject(0));
         assertTrue(repository.saveUsersSynchronously(Arrays.asList(original)).isSuccess());
 
-        User staleProfile = new User(fixture.getJSONObject(0));
+        assertTrue(repository.reloadState().isSuccess());
+        User staleProfile = original.copy();
         staleProfile.name = "Profile saved later";
-        staleProfile.garminOauth2ExpiryTimestamp += 30_000;
-        staleProfile.garminDiRefreshToken = null;
-        staleProfile.garminDiClientId = null;
-        User renewedTokens = new User(fixture.getJSONObject(0));
-        renewedTokens.garminOauth2Token = "newest-token";
-        renewedTokens.garminOauth2ExpiryTimestamp += 20_000;
-        renewedTokens.garminDiRefreshToken = "newest-refresh";
-        clearLegacyGarminTokens(renewedTokens);
-        assertTrue(repository.updateGarminTokensSynchronously(renewedTokens).isSuccess());
+        DiTokenSet renewedTokens = DiTokenSet.fromResponse("newest-token",
+                original.garminOauth2ExpiryTimestamp, 20_000, "newest-refresh", "client");
+        assertNotNull(repository.storeGarminTokensSynchronously(original, renewedTokens).value);
 
-        assertTrue(repository.saveUsersSynchronously(Arrays.asList(staleProfile)).isSuccess());
+        assertTrue(upsertUserAndWait(staleProfile, original).isSuccess());
 
         User stored = repository.loadUsers().value.get(0);
         assertEquals("Profile saved later", stored.name);
         assertEquals("newest-token", stored.garminOauth2Token);
-        assertEquals(renewedTokens.garminOauth2ExpiryTimestamp, stored.garminOauth2ExpiryTimestamp);
+        assertEquals(renewedTokens.accessExpiry, stored.garminOauth2ExpiryTimestamp);
         assertEquals("newest-refresh", stored.garminDiRefreshToken);
         assertNull(stored.garminOauth1Token);
         assertNull(stored.garminOauth1TokenSecret);
@@ -339,8 +468,8 @@ public class AppRepositoryTest {
         assertEquals("user-current-001", repository.selectedUser().uuid);
         Weight weight = repository.weightsSnapshot().get(0);
         Goal goal = repository.goalsSnapshot().get(0);
-        assertEquals(weight, repository.findWeight(weight.uuid, weight.date));
-        assertEquals(goal, repository.findGoal(goal.uuid, goal.start_date, goal.type.toString()));
+        assertTrue(weight.equals(repository.findWeight(weight.uuid, weight.date)));
+        assertTrue(goal.hasSameValues(repository.findGoal(goal.uuid, goal.start_date, goal.type)));
     }
 
     @Test
@@ -358,15 +487,18 @@ public class AppRepositoryTest {
             for (Goal goal : repository.goalsSnapshot()) {
                 if (user.uuid.equals(goal.uuid)) expected.add(goal);
             }
-            assertEquals(expected, repository.selectedUserGoals());
+            List<Goal> selected = repository.selectedUserGoals();
+            assertEquals(expected.size(), selected.size());
+            for (int index = 0; index < expected.size(); index++) {
+                assertTrue(expected.get(index).hasSameValues(selected.get(index)));
+            }
         }
         repository.selectUser(firstUuid);
         if (!repository.selectedUserGoals().isEmpty()) {
             Goal removedGoal = repository.selectedUserGoals().get(0);
             assertTrue(deleteGoalAndWait(removedGoal).isSuccess());
-            assertFalse(repository.selectedUserGoals().contains(removedGoal));
             assertNull(repository.findGoal(removedGoal.uuid, removedGoal.start_date,
-                    removedGoal.type.toString()));
+                    removedGoal.type));
         }
         Weight firstNewest = weightFor(firstUuid, 30, 73);
         Weight firstOlder = weightFor(firstUuid, 20, 72);
@@ -375,17 +507,21 @@ public class AppRepositoryTest {
         assertTrue(replaceWeightsAndWait(
                 Arrays.asList(second, firstOlder, firstNewest)).isSuccess());
         repository.selectUser(firstUuid);
-        assertEquals(Arrays.asList(firstNewest, firstOlder), repository.selectedUserWeights());
-        assertEquals(firstNewest, repository.lastSelectedUserWeight());
-        assertEquals(firstOlder, repository.findWeight(firstUuid, 20));
+        assertEquals(2, repository.selectedUserWeights().size());
+        assertTrue(firstNewest.equals(repository.selectedUserWeights().get(0)));
+        assertTrue(firstOlder.equals(repository.selectedUserWeights().get(1)));
+        assertTrue(firstNewest.equals(repository.lastSelectedUserWeight()));
+        assertTrue(firstOlder.equals(repository.findWeight(firstUuid, 20)));
 
         assertTrue(deleteWeightAndWait(firstNewest).isSuccess());
-        assertEquals(Collections.singletonList(firstOlder), repository.selectedUserWeights());
-        assertEquals(firstOlder, repository.lastSelectedUserWeight());
+        assertEquals(1, repository.selectedUserWeights().size());
+        assertTrue(firstOlder.equals(repository.selectedUserWeights().get(0)));
+        assertTrue(firstOlder.equals(repository.lastSelectedUserWeight()));
 
         repository.selectUser(secondUuid);
-        assertEquals(Collections.singletonList(second), repository.selectedUserWeights());
-        assertEquals(second, repository.findWeight(secondUuid, 10));
+        assertEquals(1, repository.selectedUserWeights().size());
+        assertTrue(second.equals(repository.selectedUserWeights().get(0)));
+        assertTrue(second.equals(repository.findWeight(secondUuid, 10)));
         assertNull(repository.findWeight(firstUuid, 30));
     }
 
@@ -444,8 +580,7 @@ public class AppRepositoryTest {
 
     private RepositoryResult<Void> mergeGarminHistoryAndWait(String userUuid, List<Weight> weights)
             throws Exception {
-        java.util.concurrent.CompletableFuture<RepositoryResult<Void>> result =
-                new java.util.concurrent.CompletableFuture<>();
+        CompletableFuture<RepositoryResult<Void>> result = new CompletableFuture<>();
         repository.mergeGarminHistory(userUuid, weights, result::complete);
         return result.get(5, java.util.concurrent.TimeUnit.SECONDS);
     }
@@ -760,6 +895,18 @@ public class AppRepositoryTest {
         return callbackResult.get();
     }
 
+    private RepositoryResult<Void> upsertUserAndWait(User user, User original) throws Exception {
+        CompletableFuture<RepositoryResult<Void>> result = new CompletableFuture<>();
+        repository.upsertUser(user, original, result::complete);
+        return result.get(5, TimeUnit.SECONDS);
+    }
+
+    private RepositoryResult<Void> upsertGoalAndWait(Goal goal, Goal original) throws Exception {
+        CompletableFuture<RepositoryResult<Void>> result = new CompletableFuture<>();
+        repository.upsertGoal(goal, original, result::complete);
+        return result.get(5, TimeUnit.SECONDS);
+    }
+
     private RepositoryResult<Void> replaceWeightsAndWait(List<Weight> weights)
             throws InterruptedException {
         CountDownLatch completed = new CountDownLatch(1);
@@ -831,11 +978,9 @@ public class AppRepositoryTest {
         }
     }
 
-    private static void clearLegacyGarminTokens(User user) {
-        user.garminOauth1Token = null;
-        user.garminOauth1TokenSecret = null;
-        user.garminOauth1MfaToken = null;
-        user.garminOauth1MfaExpirationTimestamp = -1;
+    private static void assertSuperseded(RepositoryResult<User> result) {
+        assertTrue(result.isSuccess());
+        assertNull(result.value);
     }
 
     private static final class FakeSelectionStore implements AppRepository.SelectionStore {

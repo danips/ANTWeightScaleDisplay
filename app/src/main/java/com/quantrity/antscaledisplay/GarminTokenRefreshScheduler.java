@@ -87,10 +87,8 @@ final class GarminTokenRefreshScheduler {
         return user != null
                 && user.uuid != null
                 && !user.uuid.isEmpty()
-                && user.garminDiRefreshToken != null
-                        && !user.garminDiRefreshToken.isEmpty()
-                        && user.garminDiClientId != null
-                        && !user.garminDiClientId.isEmpty();
+                && DiTokenSet.hasValue(user.garminDiRefreshToken)
+                && DiTokenSet.hasValue(user.garminDiClientId);
     }
 
     static int baseJobId(String userUuid) {

@@ -2,77 +2,65 @@ package com.quantrity.antscaledisplay;
 
 import android.content.Context;
 
-import java.util.ArrayList;
-
-/** Repository-backed storage for Garmin OAuth credentials. */
+/** Persists a session only while its original connection is still current. */
 final class GarminTokenStore implements GarminAuthenticator.TokenStore {
     private final Context context;
     private final AppRepository repository;
-    private final User user;
-    private final ArrayList<User> users;
+    private User current;
 
-    GarminTokenStore(Context context, User user, ArrayList<User> users) {
+    GarminTokenStore(Context context, User user) {
         this.context = context.getApplicationContext();
         repository = AppRepository.get(this.context);
-        this.user = user;
-        this.users = users;
+        current = user == null ? null : user.copy();
     }
 
-    @Override public String accessToken() { return user == null ? null : user.garminOauth2Token; }
-    @Override public long accessExpiry() {
-        return user == null ? -1 : user.garminOauth2ExpiryTimestamp;
-    }
-    @Override public String oauth1Token() { return user == null ? null : user.garminOauth1Token; }
-    @Override public String oauth1Secret() {
-        return user == null ? null : user.garminOauth1TokenSecret;
-    }
-    @Override public String diRefreshToken() {
-        return user == null ? null : user.garminDiRefreshToken;
-    }
-    @Override public String diClientId() { return user == null ? null : user.garminDiClientId; }
-
-    @Override
-    public boolean discardLegacySession() {
-        if (user == null) return false;
-        clearLegacyTokens(user, true);
-        boolean saved = persist(true);
-        if (saved) GarminTokenRefreshScheduler.cancel(context, user);
-        return saved;
+    @Override public GarminAuthenticator.SavedSession savedSession() {
+        if (current == null) return new GarminAuthenticator.SavedSession(null, -1, null, null, false);
+        boolean legacyCredentials = DiTokenSet.hasValue(current.garminOauth1Token)
+                || DiTokenSet.hasValue(current.garminOauth1TokenSecret);
+        return new GarminAuthenticator.SavedSession(current.garminOauth2Token,
+                current.garminOauth2ExpiryTimestamp, current.garminDiRefreshToken,
+                current.garminDiClientId, legacyCredentials);
     }
 
-    @Override
-    public boolean storeDi(String accessToken, long accessExpiry, String refreshToken,
-                           String clientId, boolean tokensOnly) {
-        user.garminOauth2Token = accessToken;
-        user.garminOauth2ExpiryTimestamp = accessExpiry;
-        user.garminDiRefreshToken = refreshToken;
-        user.garminDiClientId = clientId;
-        clearLegacyTokens(user, false);
-        return persist(tokensOnly);
-    }
-
-    private static void clearLegacyTokens(User user, boolean clearAccess) {
-        user.garminOauth1Token = null;
-        user.garminOauth1TokenSecret = null;
-        user.garminOauth1MfaToken = null;
-        user.garminOauth1MfaExpirationTimestamp = -1;
-        if (clearAccess) {
-            user.garminOauth2Token = null;
-            user.garminOauth2ExpiryTimestamp = -1;
+    @Override public GarminAuthenticator.TokenWrite discardLegacySession() {
+        if (current == null) return GarminAuthenticator.TokenWrite.SUPERSEDED;
+        GarminAuthenticator.TokenWrite written = acceptCommitted(
+                repository.discardLegacyGarminSessionSynchronously(current));
+        if (written == GarminAuthenticator.TokenWrite.SAVED) {
+            repository.withCurrentGarminConnection(current, user -> {
+                GarminTokenRefreshScheduler.cancel(context, user);
+                return true;
+            });
         }
+        return written;
     }
 
-    private boolean persist(boolean tokensOnly) {
-        RepositoryResult<Void> result = tokensOnly
-                ? repository.updateGarminTokensSynchronously(user)
-                : repository.saveUsersSynchronously(users);
-        boolean saved = result.isSuccess();
-        if (saved && !tokensOnly) GarminTokenRefreshScheduler.schedule(context, user);
-        return saved;
+    @Override public GarminAuthenticator.TokenWrite storeDi(DiTokenSet tokens,
+                                                            GarminAuthenticator.Persistence mode) {
+        if (current == null) return GarminAuthenticator.TokenWrite.SUPERSEDED;
+        GarminAuthenticator.TokenWrite written = acceptCommitted(
+                repository.storeGarminTokensSynchronously(current, tokens));
+        if (written == GarminAuthenticator.TokenWrite.SAVED
+                && mode == GarminAuthenticator.Persistence.FOREGROUND) {
+            scheduleRefresh();
+        }
+        return written;
     }
 
-    @Override
-    public void scheduleRefresh() {
-        GarminTokenRefreshScheduler.schedule(context, user);
+    @Override public void scheduleRefresh() {
+        if (current != null && savedSession().hasRenewal()) scheduleCurrentRefresh();
+    }
+
+    RepositoryResult<Boolean> scheduleCurrentRefresh() {
+        return repository.withCurrentGarminConnection(current,
+                user -> GarminTokenRefreshScheduler.schedule(context, user));
+    }
+
+    private GarminAuthenticator.TokenWrite acceptCommitted(RepositoryResult<User> result) {
+        if (!result.isSuccess()) return GarminAuthenticator.TokenWrite.FAILED;
+        if (result.value == null) return GarminAuthenticator.TokenWrite.SUPERSEDED;
+        current = result.value;
+        return GarminAuthenticator.TokenWrite.SAVED;
     }
 }

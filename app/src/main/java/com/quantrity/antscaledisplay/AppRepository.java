@@ -22,6 +22,10 @@ final class AppRepository {
     interface MutationCallback {
         void onComplete(RepositoryResult<Void> result);
     }
+
+    interface GarminConnectionAction {
+        boolean run(User user);
+    }
     private static final String SELECTED_USER_KEY = "selected_user";
     private static final String SELECTED_USER_UUID_KEY = "selected_user_uuid";
     private static final String USERS_FILE_NAME = "users";
@@ -136,25 +140,26 @@ final class AppRepository {
 
     ArrayList<User> usersSnapshot() {
         synchronized (stateLock) {
-            return new ArrayList<>(users);
+            return copyUsers(users);
         }
     }
 
     ArrayList<Weight> weightsSnapshot() {
         synchronized (stateLock) {
-            return new ArrayList<>(weights);
+            return copyWeights(weights);
         }
     }
 
     ArrayList<Goal> goalsSnapshot() {
         synchronized (stateLock) {
-            return new ArrayList<>(goals);
+            return copyGoals(goals);
         }
     }
 
     User selectedUser() {
         synchronized (stateLock) {
-            return findUser(users, selectedUserUuid);
+            User user = findUser(users, selectedUserUuid);
+            return user == null ? null : user.copy();
         }
     }
 
@@ -167,7 +172,8 @@ final class AppRepository {
 
     User findUser(String uuid) {
         synchronized (stateLock) {
-            return findUser(users, uuid);
+            User user = findUser(users, uuid);
+            return user == null ? null : user.copy();
         }
     }
 
@@ -177,20 +183,20 @@ final class AppRepository {
             List<Weight> selected = weightsByUser.get(userUuid);
             if (selected == null) return null;
             for (Weight weight : selected) {
-                if (date == weight.date && userUuid.equals(weight.uuid)) return weight;
+                if (date == weight.date && userUuid.equals(weight.uuid)) return weight.copy();
             }
             return null;
         }
     }
 
-    Goal findGoal(String userUuid, long startDate, String type) {
+    Goal findGoal(String userUuid, long startDate, Metric type) {
         synchronized (stateLock) {
             if (userUuid == null) return null;
             List<Goal> selected = goalsByUser.get(userUuid);
             if (selected == null) return null;
             for (Goal goal : selected) {
                 if (startDate == goal.start_date && userUuid.equals(goal.uuid)
-                        && goal.type.toString().equals(type)) return goal;
+                        && goal.type == type) return goal.copy();
             }
             return null;
         }
@@ -199,41 +205,58 @@ final class AppRepository {
     ArrayList<Weight> selectedUserWeights() {
         synchronized (stateLock) {
             List<Weight> selected = weightsByUser.get(selectedUserUuid);
-            return selected == null ? new ArrayList<>() : new ArrayList<>(selected);
+            return selected == null ? new ArrayList<>() : copyWeights(selected);
         }
     }
 
     ArrayList<Goal> selectedUserGoals() {
         synchronized (stateLock) {
             List<Goal> selected = goalsByUser.get(selectedUserUuid);
-            return selected == null ? new ArrayList<>() : new ArrayList<>(selected);
+            return selected == null ? new ArrayList<>() : copyGoals(selected);
         }
     }
 
     Weight lastSelectedUserWeight() {
-        ArrayList<Weight> selected = selectedUserWeights();
-        return selected.isEmpty() ? null : selected.get(0);
+        synchronized (stateLock) {
+            List<Weight> selected = weightsByUser.get(selectedUserUuid);
+            return selected == null || selected.isEmpty() ? null : selected.get(0).copy();
+        }
     }
 
     void upsertUser(User user, MutationCallback callback) {
+        upsertUser(user, null, callback);
+    }
+
+    void upsertUser(User user, User original, MutationCallback callback) {
+        User requested = user.copy();
+        User expected = original == null ? null : original.copy();
         execute(() -> {
             ArrayList<User> candidate;
             synchronized (stateLock) {
                 candidate = new ArrayList<>(users);
             }
-            User existing = findUser(candidate, user.uuid);
-            if (existing == null) candidate.add(user);
-            else if (existing != user) candidate.set(candidate.indexOf(existing), user);
+            User existing = findUser(candidate, requested.uuid);
+            if (expected == null) {
+                if (existing != null) return mutationConflict("The user already exists");
+                candidate.add(requested);
+            } else {
+                if (existing == null || !existing.hasSameProfile(expected)) {
+                    return mutationConflict("The user changed while it was being edited");
+                }
+                if (requested.hasSameGarminLogin(expected) && requested.hasSameGarminTokens(expected)) {
+                    requested.copyGarminTokensFrom(existing);
+                }
+                candidate.set(candidate.indexOf(existing), requested);
+            }
             sortUsers(candidate);
 
-            ArrayList<User> persistedCandidate = copyUsers(candidate);
-            RepositoryResult<Void> result = saveUsersPreservingNewerTokens(persistedCandidate);
+            RepositoryResult<Void> result = writeUsers(candidate);
             if (!result.isSuccess()) return result;
 
             synchronized (stateLock) {
                 users.clear();
-                users.addAll(persistedCandidate);
-                selectedUserUuid = user.uuid;
+                users.addAll(candidate);
+                selectedUserUuid = requested.uuid;
                 persistSelectedUserUuid(selectedUserUuid);
             }
             return result;
@@ -278,13 +301,30 @@ final class AppRepository {
         }, callback);
     }
 
-    void upsertGoal(Goal goal, MutationCallback callback) {
+    void upsertGoal(Goal goal, Goal original, MutationCallback callback) {
+        Goal requested = goal.copy();
+        Goal expected = original == null ? null : original.copy();
         execute(() -> {
             ArrayList<Goal> candidate;
             synchronized (stateLock) {
+                if (findUser(users, requested.uuid) == null) {
+                    return mutationConflict("The goal profile no longer exists");
+                }
                 candidate = new ArrayList<>(goals);
             }
-            if (!candidate.contains(goal)) candidate.add(goal);
+            int originalIndex = expected == null ? -1 : indexOfGoal(candidate, expected);
+            if (expected != null && originalIndex < 0) {
+                return mutationConflict("The goal changed while it was being edited");
+            }
+            if (expected == null || !requested.hasSameKey(expected)) {
+                for (Goal existing : candidate) {
+                    if (existing.hasSameKey(requested)) {
+                        return mutationConflict("A goal already exists for this profile, date, and metric");
+                    }
+                }
+            }
+            if (originalIndex < 0) candidate.add(requested);
+            else candidate.set(originalIndex, requested);
 
             RepositoryResult<Void> result = writeGoals(candidate);
             if (!result.isSuccess()) return result;
@@ -298,7 +338,7 @@ final class AppRepository {
     }
 
     void replaceWeights(List<Weight> replacement, MutationCallback callback) {
-        ArrayList<Weight> requested = new ArrayList<>(replacement);
+        ArrayList<Weight> requested = copyWeights(replacement);
         execute(() -> {
             ArrayList<Weight> candidate = new ArrayList<>(requested);
             Collections.sort(candidate, new Weight.DateComparator());
@@ -315,8 +355,7 @@ final class AppRepository {
     }
 
     void mergeGarminHistory(String userUuid, List<Weight> candidates, MutationCallback callback) {
-        ArrayList<Weight> requested = new ArrayList<>(candidates.size());
-        for (Weight weight : candidates) requested.add(weight.copy());
+        ArrayList<Weight> requested = copyWeights(candidates);
         execute(() -> {
             if (requested.isEmpty()) return RepositoryResult.success(null);
 
@@ -357,12 +396,16 @@ final class AppRepository {
     }
 
     void deleteWeight(Weight weight, MutationCallback callback) {
+        Weight expected = weight.copy();
         execute(() -> {
             ArrayList<Weight> candidate;
             synchronized (stateLock) {
                 candidate = new ArrayList<>(weights);
             }
-            candidate.remove(weight);
+            int index = 0;
+            while (index < candidate.size() && !candidate.get(index).equals(expected)) index++;
+            if (index == candidate.size()) return mutationConflict("The weight changed before deletion");
+            candidate.remove(index);
 
             RepositoryResult<Void> result = writeWeights(candidate);
             if (!result.isSuccess()) return result;
@@ -376,12 +419,15 @@ final class AppRepository {
     }
 
     void deleteGoal(Goal goal, MutationCallback callback) {
+        Goal expected = goal.copy();
         execute(() -> {
             ArrayList<Goal> candidate;
             synchronized (stateLock) {
                 candidate = new ArrayList<>(goals);
             }
-            candidate.remove(goal);
+            int index = indexOfGoal(candidate, expected);
+            if (index < 0) return mutationConflict("The goal changed before deletion");
+            candidate.remove(index);
 
             RepositoryResult<Void> result = writeGoals(candidate);
             if (!result.isSuccess()) return result;
@@ -395,34 +441,26 @@ final class AppRepository {
     }
 
     void deleteUser(User user, MutationCallback callback) {
+        String userUuid = user.uuid;
         execute(() -> {
             ArrayList<User> userCandidate;
             ArrayList<Weight> weightCandidate;
             ArrayList<Goal> goalCandidate;
-            String previousSelection;
             synchronized (stateLock) {
                 userCandidate = new ArrayList<>(users);
                 weightCandidate = new ArrayList<>(weights);
                 goalCandidate = new ArrayList<>(goals);
-                previousSelection = selectedUserUuid;
             }
-            User candidateUser = findUser(userCandidate, user.uuid);
+            User candidateUser = findUser(userCandidate, userUuid);
             if (candidateUser != null) userCandidate.remove(candidateUser);
             for (Iterator<Weight> iterator = weightCandidate.iterator(); iterator.hasNext();) {
-                if (user.uuid.equals(iterator.next().uuid)) iterator.remove();
+                if (userUuid.equals(iterator.next().uuid)) iterator.remove();
             }
             for (Iterator<Goal> iterator = goalCandidate.iterator(); iterator.hasNext();) {
-                if (user.uuid.equals(iterator.next().uuid)) iterator.remove();
+                if (userUuid.equals(iterator.next().uuid)) iterator.remove();
             }
-            String candidateSelection = user.uuid.equals(previousSelection)
-                    ? (userCandidate.isEmpty() ? null : userCandidate.get(0).uuid)
-                    : previousSelection;
-            ArrayList<User> persistedUsers = copyUsers(userCandidate);
-
-            RepositoryResult<Void> tokenMerge = preserveNewerTokens(persistedUsers);
-            if (!tokenMerge.isSuccess()) return tokenMerge;
             RepositoryResult<Map<String, String>> encoded = encodeDataset(
-                    persistedUsers, weightCandidate, goalCandidate);
+                    userCandidate, weightCandidate, goalCandidate);
             if (!encoded.isSuccess()) {
                 return RepositoryResult.failure(encoded.message, encoded.error);
             }
@@ -431,14 +469,16 @@ final class AppRepository {
 
             synchronized (stateLock) {
                 users.clear();
-                users.addAll(persistedUsers);
+                users.addAll(userCandidate);
                 weights.clear();
                 weights.addAll(weightCandidate);
                 goals.clear();
                 goals.addAll(goalCandidate);
                 rebuildWeightIndexLocked();
                 rebuildGoalIndexLocked();
-                selectedUserUuid = candidateSelection;
+                if (userUuid.equals(selectedUserUuid)) {
+                    selectedUserUuid = userCandidate.isEmpty() ? null : userCandidate.get(0).uuid;
+                }
                 persistSelectedUserUuid(selectedUserUuid);
             }
             return result;
@@ -447,16 +487,16 @@ final class AppRepository {
 
     RepositoryResult<Void> saveUsersSynchronously(List<User> users) {
         ArrayList<User> snapshot = copyUsers(users);
-        return await(() -> saveUsersPreservingNewerTokens(snapshot));
+        return await(() -> writeUsers(snapshot));
     }
 
     RepositoryResult<Void> saveWeightsSynchronously(List<Weight> weights) {
-        ArrayList<Weight> snapshot = new ArrayList<>(weights);
+        ArrayList<Weight> snapshot = copyWeights(weights);
         return await(() -> writeWeights(snapshot));
     }
 
     RepositoryResult<Void> saveGoalsSynchronously(List<Goal> goals) {
-        ArrayList<Goal> snapshot = new ArrayList<>(goals);
+        ArrayList<Goal> snapshot = copyGoals(goals);
         return await(() -> writeGoals(snapshot));
     }
 
@@ -491,58 +531,63 @@ final class AppRepository {
         return dataset.write(GOALS_FILE_NAME, encoded.value);
     }
 
-    RepositoryResult<Void> updateGarminTokensSynchronously(User tokenSource) {
+    RepositoryResult<User> storeGarminTokensSynchronously(User expected, DiTokenSet tokens) {
+        User replacement = expected.copy();
+        tokens.applyTo(replacement);
+        return commitGarminConnection(expected, replacement);
+    }
+
+    RepositoryResult<User> discardLegacyGarminSessionSynchronously(User expected) {
+        User replacement = expected.copy();
+        replacement.clearLegacyGarminTokens();
+        replacement.garminOauth2Token = null;
+        replacement.garminOauth2ExpiryTimestamp = -1;
+        return commitGarminConnection(expected, replacement);
+    }
+
+    /** A successful result with no user means the original connection was superseded. */
+    private RepositoryResult<User> commitGarminConnection(User expected, User replacement) {
+        User baseline = expected.copy();
         return await(() -> {
             RepositoryResult<List<User>> loaded = loadUsers();
             if (!loaded.isSuccess()) return RepositoryResult.failure(loaded.message, loaded.error);
-            User target = findUser(loaded.value, tokenSource.uuid);
-            if (target == null) {
-                return RepositoryResult.failure("Could not find user for Garmin token update",
-                        new IllegalArgumentException("Unknown user " + tokenSource.uuid));
-            }
-            copyGarminTokens(tokenSource, target);
+            User target = findUser(loaded.value, baseline.uuid);
+            if (!matchesGarminConnection(target, baseline)) return RepositoryResult.success(null);
+            target.copyGarminTokensFrom(replacement);
             RepositoryResult<Void> result = writeUsers(loaded.value);
-            if (result.isSuccess()) {
-                synchronized (stateLock) {
-                    User stateUser = findUser(users, tokenSource.uuid);
-                    if (stateUser != null) copyGarminTokens(tokenSource, stateUser);
+            if (!result.isSuccess()) return RepositoryResult.failure(result.message, result.error);
+            synchronized (stateLock) {
+                User stateUser = findUser(users, baseline.uuid);
+                if (stateUser != null) {
+                    User committed = stateUser.copy();
+                    committed.copyGarminTokensFrom(target);
+                    users.set(users.indexOf(stateUser), committed);
                 }
             }
-            return result;
+            return RepositoryResult.success(target);
         });
+    }
+
+    RepositoryResult<Boolean> withCurrentGarminConnection(User expected, GarminConnectionAction action) {
+        User baseline = expected.copy();
+        return await(() -> {
+            RepositoryResult<List<User>> loaded = loadUsers();
+            if (!loaded.isSuccess()) return RepositoryResult.failure(loaded.message, loaded.error);
+            User current = findUser(loaded.value, baseline.uuid);
+            if (!matchesGarminConnection(current, baseline)) return RepositoryResult.success(false);
+            return action.run(current) ? RepositoryResult.success(true)
+                    : RepositoryResult.failure("Could not schedule the Garmin refresh",
+                            new IllegalStateException("Garmin job scheduling failed"));
+        });
+    }
+
+    private static boolean matchesGarminConnection(User current, User expected) {
+        return current != null && current.hasSameGarminLogin(expected)
+                && current.hasSameGarminTokens(expected);
     }
 
     void close() {
         writeExecutor.shutdownNow();
-    }
-
-    private RepositoryResult<Void> saveUsersPreservingNewerTokens(List<User> users) {
-        RepositoryResult<Void> preserved = preserveNewerTokens(users);
-        return preserved.isSuccess() ? writeUsers(users) : preserved;
-    }
-
-    private RepositoryResult<Void> preserveNewerTokens(List<User> users) {
-        RepositoryResult<List<User>> loaded = loadUsers();
-        if (!loaded.isSuccess()) return RepositoryResult.failure(loaded.message, loaded.error);
-        for (User outgoing : users) {
-            User latest = findUser(loaded.value, outgoing.uuid);
-            if (latest == null) continue;
-            boolean latestHasDi = hasDiCredentials(latest);
-            boolean outgoingHasDi = hasDiCredentials(outgoing);
-            if ((latestHasDi && !outgoingHasDi)
-                    || latest.garminOauth2ExpiryTimestamp
-                    > outgoing.garminOauth2ExpiryTimestamp) {
-                outgoing.garminOauth2Token = latest.garminOauth2Token;
-                outgoing.garminOauth2ExpiryTimestamp = latest.garminOauth2ExpiryTimestamp;
-                outgoing.garminDiRefreshToken = latest.garminDiRefreshToken;
-                outgoing.garminDiClientId = latest.garminDiClientId;
-                outgoingHasDi = latestHasDi;
-            }
-            if (latestHasDi || outgoingHasDi) {
-                clearLegacyGarminTokens(outgoing);
-            }
-        }
-        return RepositoryResult.success(null);
     }
 
     private RepositoryResult<Void> writeUsers(List<User> users) {
@@ -616,6 +661,25 @@ final class AppRepository {
         ArrayList<User> copies = new ArrayList<>(users.size());
         for (User user : users) copies.add(user.copy());
         return copies;
+    }
+
+    private static ArrayList<Weight> copyWeights(List<Weight> weights) {
+        ArrayList<Weight> copies = new ArrayList<>(weights.size());
+        for (Weight weight : weights) copies.add(weight == null ? null : weight.copy());
+        return copies;
+    }
+
+    private static ArrayList<Goal> copyGoals(List<Goal> goals) {
+        ArrayList<Goal> copies = new ArrayList<>(goals.size());
+        for (Goal goal : goals) copies.add(goal == null ? null : goal.copy());
+        return copies;
+    }
+
+    private static int indexOfGoal(List<Goal> goals, Goal baseline) {
+        for (int index = 0; index < goals.size(); index++) {
+            if (goals.get(index).hasSameValues(baseline)) return index;
+        }
+        return -1;
     }
 
     private void rebuildWeightIndexLocked() {
@@ -721,30 +785,6 @@ final class AppRepository {
             else editor.putString(SELECTED_USER_UUID_KEY, uuid);
             editor.apply();
         }
-    }
-
-    private static void copyGarminTokens(User source, User target) {
-        target.garminOauth1Token = source.garminOauth1Token;
-        target.garminOauth1TokenSecret = source.garminOauth1TokenSecret;
-        target.garminOauth1MfaToken = source.garminOauth1MfaToken;
-        target.garminOauth1MfaExpirationTimestamp =
-                source.garminOauth1MfaExpirationTimestamp;
-        target.garminOauth2Token = source.garminOauth2Token;
-        target.garminOauth2ExpiryTimestamp = source.garminOauth2ExpiryTimestamp;
-        target.garminDiRefreshToken = source.garminDiRefreshToken;
-        target.garminDiClientId = source.garminDiClientId;
-    }
-
-    private static boolean hasDiCredentials(User user) {
-        return user.garminDiRefreshToken != null && !user.garminDiRefreshToken.isEmpty()
-                && user.garminDiClientId != null && !user.garminDiClientId.isEmpty();
-    }
-
-    private static void clearLegacyGarminTokens(User user) {
-        user.garminOauth1Token = null;
-        user.garminOauth1TokenSecret = null;
-        user.garminOauth1MfaToken = null;
-        user.garminOauth1MfaExpirationTimestamp = -1;
     }
 
     private <T> RepositoryResult<T> await(Callable<RepositoryResult<T>> operation) {
