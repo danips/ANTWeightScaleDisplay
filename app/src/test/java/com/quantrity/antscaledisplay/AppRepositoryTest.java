@@ -473,7 +473,7 @@ public class AppRepositoryTest {
     }
 
     @Test
-    public void selectedRecordIndexesTrackReplacementDeletionAndProfileChanges() throws Exception {
+    public void selectedRecordIndexesTrackRestoreDeletionAndProfileChanges() throws Exception {
         writeFixture("users", "users.json");
         writeFixture("history", "history.json");
         writeFixture("goals", "goals.json");
@@ -493,6 +493,18 @@ public class AppRepositoryTest {
                 assertTrue(expected.get(index).hasSameValues(selected.get(index)));
             }
         }
+        Weight firstNewest = weightFor(firstUuid, 30, 73);
+        Weight firstOlder = weightFor(firstUuid, 20, 72);
+        Weight second = weightFor(secondUuid, 10, 71);
+
+        RepositoryResult<String> history = new WeightJsonCodec().encode(
+                Arrays.asList(second, firstOlder, firstNewest));
+        assertTrue(history.isSuccess());
+        Map<String, String> replacement = fixtureDataset();
+        replacement.put("history", history.value);
+        assertTrue(repository.restoreBackupSynchronously(
+                new ByteArrayInputStream(archive(replacement))).isSuccess());
+
         repository.selectUser(firstUuid);
         if (!repository.selectedUserGoals().isEmpty()) {
             Goal removedGoal = repository.selectedUserGoals().get(0);
@@ -500,13 +512,6 @@ public class AppRepositoryTest {
             assertNull(repository.findGoal(removedGoal.uuid, removedGoal.start_date,
                     removedGoal.type));
         }
-        Weight firstNewest = weightFor(firstUuid, 30, 73);
-        Weight firstOlder = weightFor(firstUuid, 20, 72);
-        Weight second = weightFor(secondUuid, 10, 71);
-
-        assertTrue(replaceWeightsAndWait(
-                Arrays.asList(second, firstOlder, firstNewest)).isSuccess());
-        repository.selectUser(firstUuid);
         assertEquals(2, repository.selectedUserWeights().size());
         assertTrue(firstNewest.equals(repository.selectedUserWeights().get(0)));
         assertTrue(firstOlder.equals(repository.selectedUserWeights().get(1)));
@@ -922,18 +927,6 @@ public class AppRepositoryTest {
         CompletableFuture<RepositoryResult<Void>> result = new CompletableFuture<>();
         repository.upsertGoal(goal, original, result::complete);
         return result.get(5, TimeUnit.SECONDS);
-    }
-
-    private RepositoryResult<Void> replaceWeightsAndWait(List<Weight> weights)
-            throws InterruptedException {
-        CountDownLatch completed = new CountDownLatch(1);
-        AtomicReference<RepositoryResult<Void>> callbackResult = new AtomicReference<>();
-        repository.replaceWeights(weights, result -> {
-            callbackResult.set(result);
-            completed.countDown();
-        });
-        assertTrue(completed.await(5, java.util.concurrent.TimeUnit.SECONDS));
-        return callbackResult.get();
     }
 
     private RepositoryResult<Void> deleteWeightAndWait(Weight weight)

@@ -160,12 +160,4 @@ public enum Metric {
     public static List<Metric> goalMetrics() { return GOAL_METRICS; }
     public static List<Metric> exportMetrics() { return EXPORT_METRICS; }
     public static List<Metric> emailMetrics() { return EMAIL_METRICS; }
-
-    public static boolean isSameMetric(Metric metric, int graphId) {
-        return metric != null && metric.graphId == graphId;
-    }
-
-    // Retained as source-compatible delegates for callers outside the migrated screens.
-    public static int getGraph(Metric metric) { return metric == null ? WEIGHT.graphId : metric.graphId; }
-    public static int getRes(Metric metric) { return metric == null ? WEIGHT.iconRes : metric.iconRes; }
 }

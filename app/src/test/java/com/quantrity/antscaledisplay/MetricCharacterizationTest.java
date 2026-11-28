@@ -25,19 +25,19 @@ public class MetricCharacterizationTest {
     public void everySupportedMetricMapsToGraphAndIconResources() {
         for (Metric metric : Metric.values()) {
             if (metric == Metric.UNDEFINED || metric == Metric.HEIGHT) continue;
-            assertNotEquals(0, Metric.getGraph(metric));
-            assertNotEquals(0, Metric.getRes(metric));
+            assertNotEquals(0, metric.getGraphId());
+            assertNotEquals(0, metric.getIconRes());
             assertNotEquals(0, metric.getLabelRes());
-            assertTrue(Metric.isSameMetric(metric, Metric.getGraph(metric)));
+            assertEquals(metric, Metric.fromGraphId(metric.getGraphId()));
         }
     }
 
     @Test
     public void representativeMappingsRemainStable() {
-        assertEquals(R.id.graph_weight, Metric.getGraph(Metric.WEIGHT));
-        assertEquals(R.id.graph_percentFat, Metric.getGraph(Metric.PERCENTFAT));
-        assertEquals(R.id.graph_leftLegMuscleMass, Metric.getGraph(Metric.LEFTLEGMUSCLEMASS));
-        assertEquals(R.drawable.ic_weight, Metric.getRes(Metric.WEIGHT));
-        assertEquals(R.drawable.ic_left_leg, Metric.getRes(Metric.LEFTLEGMUSCLEMASS));
+        assertEquals(R.id.graph_weight, Metric.WEIGHT.getGraphId());
+        assertEquals(R.id.graph_percentFat, Metric.PERCENTFAT.getGraphId());
+        assertEquals(R.id.graph_leftLegMuscleMass, Metric.LEFTLEGMUSCLEMASS.getGraphId());
+        assertEquals(R.drawable.ic_weight, Metric.WEIGHT.getIconRes());
+        assertEquals(R.drawable.ic_left_leg, Metric.LEFTLEGMUSCLEMASS.getIconRes());
     }
 }

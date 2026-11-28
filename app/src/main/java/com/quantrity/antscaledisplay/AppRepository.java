@@ -351,23 +351,6 @@ final class AppRepository {
         }, callback);
     }
 
-    void replaceWeights(List<Weight> replacement, MutationCallback callback) {
-        ArrayList<Weight> requested = copyWeights(replacement);
-        execute(() -> {
-            ArrayList<Weight> candidate = new ArrayList<>(requested);
-            Collections.sort(candidate, new Weight.DateComparator());
-
-            RepositoryResult<Void> result = writeWeights(candidate);
-            if (!result.isSuccess()) return result;
-            synchronized (stateLock) {
-                weights.clear();
-                weights.addAll(candidate);
-                rebuildWeightIndexLocked();
-            }
-            return result;
-        }, callback);
-    }
-
     void mergeGarminHistory(String userUuid, List<Weight> candidates, MutationCallback callback) {
         ArrayList<Weight> requested = copyWeights(candidates);
         execute(() -> {

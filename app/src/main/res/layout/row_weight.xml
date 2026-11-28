@@ -230,7 +230,6 @@
                 android:id="@+id/rlfrlmTR"
                 android:paddingTop="1dip">
                 <ImageView
-                    android:id="@+id/row_weight_rightLegPercentFatIV"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:background="@drawable/rounded_blue_mini"
