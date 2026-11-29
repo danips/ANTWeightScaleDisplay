@@ -21,11 +21,18 @@ Compatible products:
 NOTE: if ANT Radio Service or ANT USB Service are not available for your device in Google Play, you can try installing them from the official ANT github:
 https://github.com/ant-wireless/ANT-Android-SDKs/tree/master/ANT_Android_SDK/Services
 
-WARNING: Garmin Connect eventually stops working. It is not an app's fault, it is Garmin Connect service. Even if you try to upload an activity within their website in that moment, it will not work. In such case, wait until the service is restored and upload the body composition readings from the History.
+## Measurements and Garmin Connect
+
+When the scale reports a completed non-barefoot reading, the app saves it as weight-only. It can
+upload the saved reading automatically when Garmin auto-upload is enabled for that profile.
+
+If Garmin Connect reports a sign-in or verification problem, open the user profile and select
+**Verify Garmin connection**. Check your credentials and complete Garmin's verification prompt if
+it appears, then save the profile. To retry a saved reading after a connection or server error,
+open **History**, long-press the reading, and select **Upload to Garmin Connect**.
 
 ## Development documentation
 
 - [Release history](CHANGELOG.md)
 - [Architecture and persisted-data compatibility](docs/architecture.md)
-- [Release verification checklist](docs/release-checklist.md)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

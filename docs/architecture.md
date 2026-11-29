@@ -11,14 +11,10 @@ all model lookup and mutation to the process-wide `AppRepository`; UI classes do
 data files directly. Initial/recovery loading and document-provider operations run on one ViewModel
 I/O executor. Replayable load state lets restored editor views defer model binding without blocking
 the main thread, while typed one-shot operation results are delivered to the current view lifecycle
-after rotation or navigation. The repository keeps in-memory snapshots, serializes writes on one executor, and
-returns `RepositoryResult` values for operations that can fail. UI mutations use
-`AppRepository.MutationCallback`: work is serialized on the repository executor and
-`AppStateViewModel` delivers completion on the main thread. Callers never receive an ignored
-`Future`, and every failure reaches a visible handler. Each queued mutation derives a candidate from
-the latest successfully committed in-memory state when it reaches the executor, persists that
-candidate, and publishes it only after the write succeeds. A failed write leaves live state
-unchanged, and later mutations cannot persist the rejected candidate as a side effect.
+after rotation or navigation. The repository owns the committed in-memory records and returns
+detached copies to callers. It captures mutation inputs at submission, checks them against current
+state on one executor, and publishes records only after persistence succeeds.
+`AppStateViewModel` delivers `AppRepository.MutationCallback` results on the main thread.
 
 Three codecs define the persisted JSON contract:
 
@@ -28,26 +24,26 @@ Three codecs define the persisted JSON contract:
 
 `AtomicJsonFile` writes UTF-8 data through a `.tmp` file, keeps a `.del` rollback file during
 replacement, synchronizes the file descriptor, and recovers interrupted replacements on the next
-read or write. Repository snapshots prevent callers from mutating shared collections accidentally.
-User mutation snapshots use an explicit all-field copy instead of a JSON encode/decode cycle.
-Committed weight and goal lists rebuild per-profile indexes, so selected-profile snapshots and
-record lookup scale with that profile rather than every stored record. History import remains one
-batched replacement/write. Device acceptance budgets and the host scale characterization are in
-`docs/repository-performance.md`; no database migration is justified without failing those gates.
+read or write. `AtomicJsonDataset` holds the same lock for ordinary reads, writes, recovery, and
+multi-file commits, so readers wait for restore or rollback to finish. Committed weight and goal
+lists maintain per-profile indexes. The weight screen uses the selected profile's ordered index to
+find the latest weight and the newest comparison at a different timestamp. See the
+[repository performance protocol](repository-performance.md) for release-device measurements.
 
 ## UI boundary
 
 `MainActivity` owns the activity-scoped `AppStateViewModel`. `NavigationDestination` maps stable
 drawer resource IDs to titles and Fragment factories, while `AppHost` is the narrow navigation and
-shared-action-bar contract exposed to Fragments. `UserSpinnerController` is the only normal/large
-user-selection setup path and selection remains persisted by UUID.
+shared-action-bar contract exposed to Fragments. On recreation, the restored Fragment determines
+the checked drawer row and toolbar title. The repository persists selection by UUID.
+`UserSpinnerController` uses the clicked search result's UUID, including when profiles share a name.
 
-Fragments render state and forward user actions; generated View Binding objects exist only for the
-corresponding view lifecycle and are cleared in `onDestroyView`. RecyclerView adapters own shallow
-list snapshots and use typed row bindings. The weight editor owns a detached working copy and an
-immutable baseline copy, preserving both across recreation. Weight replacement uses the baseline's
-original `(uuid,date)` key and rejects a changed baseline or destination-key collision rather than
-overwriting concurrent state.
+Fragments render state and forward user actions. Generated View Binding objects belong to the view
+lifecycle and are cleared in `onDestroyView`. RecyclerView adapters own list snapshots and use typed
+row bindings. The user, goal, and weight editors submit detached drafts and separate baselines.
+Profiles are matched by UUID, weights by `(uuid, date)`, and goals by `(uuid, start_date, type)`.
+The repository rejects stale edits and destination-key collisions where those keys can change.
+The weight editor also preserves its working copy and baseline across recreation.
 
 History-row expansion is keyed by the exact persisted `(uuid,date)` identity rather than adapter
 position. Replacement prunes only identities no longer present, so deletion, insertion, and reorder
@@ -62,26 +58,32 @@ row uses an expansion payload to bind details without recomputing the header.
 history rows. `EditableWeightMetric` supplies editor-only setters and input policy without adding UI
 mutation concerns to `Weight`.
 
+`User` stores height in hundredths of a centimeter and tracks the height display unit separately.
+This preserves exact whole-inch input and supports the legacy metric and imperial JSON fields.
+Profile age is calculated from birthdate. Profile lists use today's age, ANT profile pages use
+the age when the profile is sent, and new measurement records use the measurement date.
+
 Segment presentation treats fat percentage, derived fat mass, and muscle mass as distinct primary
 value kinds. Fat uses the profile's percentage/mass preference when available; muscle remains the
 secondary value when both exist and becomes primary only for a muscle-only segment. Availability is
 fat-or-muscle, and trend comparison always uses the same value kind on both measurements.
 
-Goal editing follows the same split: `GoalValueDefinition` derives layout mode, precision, unit
-labels, and canonical conversion from `Metric`, and two `GoalValueInput` controllers bind the start
-and end subviews. `GoalProgress` calculates total/on-track values without Android dependencies and
-represents a missing current measurement explicitly. Goal rows refresh the latest measurement with
+The goal selector builds its typed choices and localized labels from `Metric.goalMetrics()`.
+`GoalValueDefinition` derives layout mode, precision, unit labels, and canonical conversion from
+`Metric`, and two `GoalValueInput` controllers bind the start and end subviews. `GoalProgress`
+calculates total/on-track values without Android dependencies and represents a missing current
+measurement explicitly. Goal rows refresh the latest measurement with
 each selected profile and omit on-track values for inactive or invalid date ranges. Persisted mass
 values remain canonical kilograms.
 
 ## Graph boundary
 
-`GraphPeriod` is the table for all period menu IDs, viewport spans, and availability rules.
+`GraphPeriod` defines period menu IDs, viewport spans, and availability rules. `GraphsFragment`
+holds typed `Metric` and `GraphPeriod` selections and stores their enum names in preferences.
+Recognized legacy integer resource IDs migrate on read. Unknown values resolve to Weight and Month.
 `GraphSeriesBuilder` operates on chart-independent `GraphPoint` values and owns raw point selection,
-exponential rolling averages, interpolated visible-window averages, and goal filtering. Periods
-define the initial viewport and averaging windows but intentionally do not discard historical points,
-preserving panning. `GraphsFragment` retains MPAndroidChart datasets, colors, gestures, and viewport
-rendering only.
+exponential rolling averages, interpolated visible-window averages, and goal filtering. The period
+sets the initial viewport and averaging window. Historical points stay available for panning.
 
 ## Backup boundary
 
@@ -109,19 +111,21 @@ FIT construction and message formatting remain in `FitFileFactory` and
 The foreground composition root is `GarminForegroundSession`. It constructs and connects:
 
 - `GarminHttpClient` for HTTP requests, redirects, cookies, and response decoding;
-- `GarminAuthenticator` for SSO, MFA, OAuth1 acquisition, OAuth2 exchange, and renewal decisions;
+- `GarminAuthenticator` for SSO, MFA, service-ticket exchange for DI OAuth2 tokens, and renewal;
 - `GarminTokenStore` for repository-backed credential updates and refresh scheduling;
 - `GarminWeightService` for FIT upload and weight-history download;
 - `DialogMfaCodeProvider` for the replaceable Android MFA interface.
 
 Each `GarminHttpClient` owns a private cookie jar. Redirects are followed explicitly with a
-ten-hop bound so cookies from every intermediate response are stored and replayed without changing
-the process-wide `CookieHandler`; clearing one client cannot affect another session.
+ten-hop bound. Each client stores and replays cookies from intermediate responses. Before a
+credential sign-in, `GarminAuthenticator` calls the transport's `resetSession()` so the login starts
+with an empty session.
 
 Notification autofill is registered only while the Garmin MFA input dialog is visible. The listener
 requires a Garmin keyword in the notification title or content, rejects notification timestamps
 older than the request, and delivers at most one code through that request-specific registration.
-Manual entry remains available regardless of notification source or listener access.
+Manual entry remains available regardless of notification source or listener access. Interrupting
+the waiting worker or destroying the host Activity closes the prompt and its registration.
 
 `SecurityProviderPreflight` is the single API 23–28 `ProviderInstaller` boundary. The
 activity-scoped `SecurityProviderCoordinator` runs it off the main thread, retains pending upload,
@@ -132,18 +136,23 @@ the same preflight directly and maps any non-ready outcome to the job scheduler'
 
 `UploadCoordinator` invokes the foreground session synchronously on the executor owned by
 `ForegroundUploadManager`. Background access-token renewal uses
-`GarminTokenRefreshJobService` and constructs the same authenticator with a non-interactive MFA
-provider. `GarminTokenRefreshScheduler` is the only component that defines JobScheduler IDs and
-renewal timing.
+`GarminTokenRefreshJobService` and the same authenticator with a non-interactive MFA provider.
+Renewal requires a saved DI refresh token and client ID. Legacy OAuth1 credentials require a fresh
+interactive sign-in. `GarminTokenStore` persists a complete `DiTokenSet` only while the profile's
+saved login and tokens match the session that started the request. A superseded renewal leaves the
+current credentials and schedule intact. Foreground saves request scheduling after commit.
+Background renewals mark the running job finished before replacing it with the next refresh.
+`GarminTokenRefreshScheduler` defines JobScheduler IDs and renewal timing.
 
 Interactive history download is owned by `GarminHistoryDownloadCoordinator`, which observes the
 History view lifecycle and owns its executor, cancellation, notification channel, progress updates,
 and main-thread result delivery. Leaving the History view cancels the task and removes its pending
-callbacks and notification. `GarminHistoryImporter` separately parses the response and applies the
-established duplicate-detection rules without Android UI dependencies. It indexes measurements for
-the selected user into duplicate-window date buckets, including newly accepted Garmin records in
-that index, so matching is independent of history sort order and does not rescan all history for
-every summary. Notification progress is emitted only when the whole-number percentage changes.
+callbacks and notification. `GarminHistoryImporter` parses the response and deduplicates candidates
+against the profile snapshot from the start of the download. At commit time, `AppRepository`
+rechecks those candidates against the latest committed history for that profile and writes only
+when the batch adds records. Existing measurements take precedence at the same timestamp, so
+edits made during the download survive. Both checks use per-profile date buckets. Notification
+progress is emitted only when the whole-number percentage changes.
 
 ## ANT boundary
 
@@ -155,14 +164,12 @@ Fragment or Activity.
 Common pages 0x50–0x52 populate an `AntDeviceInfo` snapshot with manufacturer, product, revision,
 serial-number, operating-time, voltage, and battery-status fields when broadcast by the scale.
 `AntWeightSession` is the Android-free protocol state machine. `AntWeightController` coordinates
-the service and state machine, applies timeouts,
-persists only protocol-complete measurements, and reports success only after persistence completes
-through `AntWeightListener`. The activity-scoped ViewModel owns the controller so a measurement can survive
-Activity recreation; `WeightFragment` attaches only while its UI is active and the controller's
-profile matches the selected profile. Rendering, editing, and upload actions use that same selected
-controller boundary. The weight screen exposes received scale information without persisting it. A
-delivered completion remains editable across recreation and navigation for its profile, then is
-discarded when the user selects another profile.
+the service, applies timeouts, and persists protocol-complete measurements, including completed
+weight-only readings. The controller retains the final outcome until an `AntWeightListener` can
+receive it once. Successful saves enable editing or upload, and a failed save clears the reading.
+The activity-scoped ViewModel owns the controller across Activity recreation. `WeightFragment`
+reattaches for the selected profile. The weight screen displays received scale information from
+the running or retained controller.
 
 Built-in ANT support does not depend on USB. External ANT adapters use Android USB host mode, which
 is advertised as an optional capability so distribution does not exclude built-in-ANT devices.
@@ -173,8 +180,8 @@ In-process networking is HTTPS-only; browser fallbacks for ANT service installat
 The internal filenames and JSON structures are intentionally unchanged. Backups remain ZIP archives
 whose recognized entries are exactly `users`, `history`, and `goals`.
 
-- Readers continue accepting legacy users with `age` instead of `birthdate` and `usesKg` instead of
-  `mass_unit`.
+- Readers accept legacy `age` and `usesKg` fields. Writes use `birthdate` and `mass_unit`, and
+  retain `height_cm` or `height_ft` and `height_in` according to `usesCm`.
 - Missing optional measurement values retain their established `-1` sentinel. The historical
   active-metabolism-only representation is still normalized to basal metabolism when read.
 - Existing keys are retained when current models are written. No schema-version gate or mandatory
@@ -188,14 +195,12 @@ design and remains release-tracked technical debt.
 
 ## Automated verification boundary
 
-Local JVM tests own Android-independent contracts and repository failure injection. The
-`androidTest` smoke suite exercises Android resource binding, selected-profile rebinding, editor
-cancel navigation, notification-to-MFA event delivery, Activity recreation, and the merged
-USB/cleartext manifest policy. GitHub Actions runs
-the JVM suite, lint, the minified release build, and test-APK compilation, then executes the smoke
-suite serially on Gradle-managed API 27 and API 35 devices. Physical ANT hardware, authenticated
-Garmin behavior, document-provider implementations, API 23 compatibility, and destructive process
-termination remain explicit manual release gates.
+Local JVM tests cover Android-independent contracts and repository failure injection. The
+`androidTest` smoke suite covers resource binding, profile rebinding, editor cancellation, drawer
+titles and checked states after recreation, graph preference migration, locale resources, MFA
+delivery and cleanup, backup restore, and the merged USB and cleartext manifest policy. GitHub
+Actions runs the JVM suite, lint, the minified release build, and test-APK compilation, then
+executes the smoke suite serially on Gradle-managed API 27 and API 35 devices.
 
 ## Remaining release verification
 

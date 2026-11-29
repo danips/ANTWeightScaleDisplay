@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.28 (2026-11-29)
+
+- Garmin history downloads merge into current history and preserve local edits made during the
+  download. Reads wait for backup restore or rollback to finish.
+- User and goal editors keep drafts separate from saved records. Stale edits are rejected, and
+  delayed Garmin renewals leave newer connections intact.
+- Profile age is derived from birthdate, and metric and imperial heights share a single internal
+  value. Existing profile and backup formats remain compatible.
+- Cancelling Garmin verification closes the prompt. Credential sign-in starts a fresh HTTP
+  session. ANT save failures are delivered when the weight screen reattaches.
+- Search preserves the selected profile even when names match. Goal choices come from the metric
+  registry, graph preferences persist stable names, and the weight screen uses the profile index
+  to find trend comparisons.
+- Screen titles survive Activity recreation. Android smoke tests cover drawer navigation, graph
+  preference migration, locale resources, and backup restore.
+
 ## 3.27 (2026-08-16)
 
 Changes since 3.26:
